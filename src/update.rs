@@ -6,8 +6,7 @@
 //! nothing is changed: read-only queries still run (so the preview is
 //! accurate) and every other command is printed instead of executed.
 
-use std::cell::RefCell;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 
 use crate::check;
 use crate::config::Config;
@@ -32,21 +31,24 @@ impl Prompt for TerminalPrompt {
 }
 
 /// Answers questions from a list (tests).
+#[cfg(test)]
 #[derive(Default)]
 pub struct ScriptedPrompt {
-    pub answers: RefCell<VecDeque<bool>>,
-    pub asked: RefCell<Vec<String>>,
+    pub answers: std::cell::RefCell<std::collections::VecDeque<bool>>,
+    pub asked: std::cell::RefCell<Vec<String>>,
 }
 
+#[cfg(test)]
 impl ScriptedPrompt {
     pub fn new(answers: &[bool]) -> Self {
         ScriptedPrompt {
-            answers: RefCell::new(answers.iter().copied().collect()),
-            asked: RefCell::new(Vec::new()),
+            answers: std::cell::RefCell::new(answers.iter().copied().collect()),
+            asked: std::cell::RefCell::new(Vec::new()),
         }
     }
 }
 
+#[cfg(test)]
 impl Prompt for ScriptedPrompt {
     fn confirm(&self, question: &str, default: bool) -> bool {
         self.asked.borrow_mut().push(question.to_string());

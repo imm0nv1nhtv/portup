@@ -466,7 +466,7 @@ mod tests {
         std::fs::write(etc.join("portage/._cfg0000_make.conf"), "")?;
         std::fs::write(etc.join("env.d/._cfg0001_99foo"), "")?;
         std::fs::write(etc.join("._cfgxxxx_nope"), "")?;
-        let (found, unreadable) = find_cfg_files(&[etc.clone()], &[etc.join("env.d")]);
+        let (found, unreadable) = find_cfg_files(std::slice::from_ref(&etc), &[etc.join("env.d")]);
         assert_eq!(unreadable, 0);
         assert_eq!(found.len(), 1);
         assert!(found[0].ends_with("portage/._cfg0000_make.conf"));

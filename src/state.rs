@@ -136,6 +136,7 @@ pub fn ago(secs: i64) -> String {
         s if s < 60 => "just now".into(),
         s if s < 3600 => format!("{} min ago", s / 60),
         s if s < 86400 => format!("{} h ago", s / 3600),
+        s if s < 2 * 86400 => "1 day ago".into(),
         s => format!("{} days ago", s / 86400),
     }
 }
@@ -177,6 +178,7 @@ mod tests {
         assert_eq!(ago(5), "just now");
         assert_eq!(ago(600), "10 min ago");
         assert_eq!(ago(7200), "2 h ago");
+        assert_eq!(ago(86400 + 5), "1 day ago");
         assert_eq!(ago(3 * 86400), "3 days ago");
     }
 }

@@ -1,4 +1,5 @@
 mod check;
+mod clean;
 mod config;
 mod emerge;
 mod error;
@@ -8,6 +9,7 @@ mod report;
 mod runner;
 mod services;
 mod state;
+mod status;
 mod system;
 mod terminal;
 mod tray;
@@ -100,6 +102,18 @@ fn run(cli: &Cli) -> Result<ExitCode> {
         }
         Command::Tray => tray::run().map(|()| ExitCode::SUCCESS),
         Command::Update { dry_run } => cmd_update(&runner, *dry_run),
+        Command::Clean { dry_run } => cmd_clean(&runner, *dry_run),
+        Command::Status => {
+            let st = State::load(&paths::state_file())?;
+            let timer = status::timer_status(&runner);
+            print!(
+                "{}",
+                status::render(st.as_ref(), &system::SysPaths::default(), &timer)
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::News => cmd_news(&runner),
+        Command::Sync => cmd_sync(&runner),
         Command::ScanDeleted => {
             let scan = services::scan(std::path::Path::new("/proc"));
             let json = serde_json::to_string(&scan)
@@ -107,9 +121,6 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             println!("{json}");
             Ok(ExitCode::SUCCESS)
         }
-        other => Err(error::Error::Other(format!(
-            "{other:?} is not implemented yet"
-        ))),
     }
 }
 
@@ -181,4 +192,68 @@ fn cmd_update(r: &dyn CommandRunner, dry_run: bool) -> Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+fn cmd_clean(r: &dyn CommandRunner, dry_run: bool) -> Result<ExitCode> {
+    if system::effective_uid() == Some(0) {
+        return Err(error::Error::Other(
+            "run `clean` as your normal user: the deleting steps use sudo".into(),
+        ));
+    }
+    let cfg = load_config()?;
+    let ctx = update::Ctx {
+        r,
+        cfg: &cfg,
+        prompt: &update::TerminalPrompt,
+        paths: system::SysPaths::default(),
+        dry_run,
+        exe: self_exe()?,
+        state_path: paths::state_file(),
+    };
+    clean::run(&ctx)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Show unread news in a pager. `eselect news read` marks the items as
+/// read, so the tray's news count is refreshed afterwards.
+fn cmd_news(r: &dyn CommandRunner) -> Result<ExitCode> {
+    let news = check::news(r)?;
+    if news.unread == 0 {
+        println!("No unread news. All items: `eselect news list`, then `eselect news read <n>`.");
+    } else {
+        let read = runner::Cmd::new("eselect").args(["news", "read", "new"]);
+        let text = r.output(&read)?.check(&read)?.stdout;
+        ui::page(r, &text)?;
+    }
+    let path = paths::state_file();
+    if let Some(mut st) = State::load(&path).ok().flatten() {
+        st.news = check::news(r)?;
+        st.save(&path)?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Exit code for "must be root" (sysexits EX_NOPERM).
+const EX_NOPERM: u8 = 77;
+
+fn cmd_sync(r: &dyn CommandRunner) -> Result<ExitCode> {
+    if system::effective_uid() != Some(0) {
+        eprintln!(
+            "gentoo-update sync must run as root. It is meant for the \
+gentoo-update-sync.timer system unit, which syncs the Portage repositories \
+daily without installing anything.\nTo sync by hand: sudo emaint sync -a"
+        );
+        return Ok(ExitCode::from(EX_NOPERM));
+    }
+    // Only refreshes the repositories; never installs, updates or removes.
+    let cmd = runner::Cmd::new("emaint").args(["sync", "-a"]);
+    println!("$ {}", cmd.display());
+    match r.interactive(&cmd)? {
+        Some(0) => Ok(ExitCode::SUCCESS),
+        code => Err(error::Error::CommandFailed {
+            command: cmd.display(),
+            code,
+            stderr: String::new(),
+        }),
+    }
 }
