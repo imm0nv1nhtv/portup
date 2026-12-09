@@ -3,6 +3,7 @@ mod clean;
 mod config;
 mod emerge;
 mod error;
+mod icon;
 mod notify;
 mod paths;
 mod report;

@@ -14,6 +14,7 @@ use ksni::menu::{MenuItem, StandardItem};
 
 use crate::config::Config;
 use crate::error::{Error, Result};
+use crate::icon::{self, Badge, Style};
 use crate::notify::{self, Notice, Notified};
 use crate::runner::{Cmd, CommandRunner, SystemRunner};
 use crate::state::{State, format_time};
@@ -26,7 +27,10 @@ const STARTUP_DELAY: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Appearance {
+    /// Breeze icon name, used only if the logo icon cannot be rendered.
     pub icon: &'static str,
+    /// Badge drawn on the Gentoo logo.
+    pub badge: Badge,
     pub title: String,
     /// Tooltip body; Plasma accepts a small HTML subset.
     pub description: String,
@@ -54,7 +58,15 @@ pub fn appearance(st: Option<&State>, failure: Option<&str>, checking: bool) -> 
         if failure.is_none() && !checking {
             lines.push("No check has run yet.".into());
         }
+        let badge = if failure.is_some() {
+            Badge::Error
+        } else if checking {
+            Badge::Checking
+        } else {
+            Badge::None
+        };
         return Appearance {
+            badge,
             icon: if failure.is_some() {
                 "dialog-error"
             } else {
@@ -125,8 +137,23 @@ pub fn appearance(st: Option<&State>, failure: Option<&str>, checking: bool) -> 
     };
     Appearance {
         icon,
+        badge: badge_for(icon, checking),
         title,
         description: lines.join("<br/>"),
+    }
+}
+
+/// The logo badge matching a state. The "checking" dots only replace the
+/// plain logo, never a badge that carries information.
+fn badge_for(icon: &str, checking: bool) -> Badge {
+    match icon {
+        "security-low" => Badge::Security,
+        "dialog-error" => Badge::Error,
+        "view-pim-news" => Badge::News,
+        "update-high" => Badge::Attention,
+        "update-low" => Badge::Updates,
+        _ if checking => Badge::Checking,
+        _ => Badge::None,
     }
 }
 
@@ -138,6 +165,8 @@ enum Msg {
 
 struct UpdateTray {
     view: Appearance,
+    /// Rendered logo icons for the current view; empty if rendering failed.
+    pixmaps: Vec<ksni::Icon>,
     checking: bool,
     exe: String,
     tx: Sender<Msg>,
@@ -250,16 +279,26 @@ impl ksni::Tray for UpdateTray {
         ksni::Category::SystemServices
     }
 
+    // Hosts prefer a non-empty icon name over pixmaps, so the Breeze name
+    // is only given when the logo could not be rendered.
     fn icon_name(&self) -> String {
-        self.view.icon.into()
+        if self.pixmaps.is_empty() {
+            self.view.icon.into()
+        } else {
+            String::new()
+        }
+    }
+
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        self.pixmaps.clone()
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip {
-            icon_name: self.view.icon.into(),
+            icon_name: self.icon_name(),
+            icon_pixmap: self.pixmaps.clone(),
             title: self.view.title.clone(),
             description: self.view.description.clone(),
-            ..Default::default()
         }
     }
 
@@ -364,8 +403,11 @@ pub fn run() -> Result<()> {
     let mut failure: Option<String> = None;
     let mut checking = false;
 
+    let mut icons = icon::Cache::default();
+    let view = appearance(None, None, false);
     let tray = UpdateTray {
-        view: appearance(None, None, false),
+        pixmaps: icons.get(cfg.icon_style, view.badge),
+        view,
         checking,
         exe: exe.clone(),
         tx: tx.clone(),
@@ -379,8 +421,35 @@ pub fn run() -> Result<()> {
     let mut seen_checked_at: Option<i64> = None;
     let mut next_check = Instant::now() + STARTUP_DELAY;
     let mut first_load = true;
+    let config_path = paths::config_file();
+    let mut config_mtime = mtime(&config_path);
 
     loop {
+        // Apply config edits (icon style, interval...) as soon as they are
+        // saved. A file that does not parse keeps the previous settings.
+        let cm = mtime(&config_path);
+        if cm != config_mtime {
+            config_mtime = cm;
+            match Config::load_or_create(&config_path) {
+                Ok(new) => {
+                    cfg = new;
+                    refresh(
+                        &handle,
+                        &mut icons,
+                        cfg.icon_style,
+                        state.as_ref(),
+                        failure.as_deref(),
+                        checking,
+                    );
+                }
+                Err(e) => show_notice(&Notice {
+                    summary: "Config not applied".into(),
+                    body: e.to_string(),
+                    icon: "dialog-error",
+                }),
+            }
+        }
+
         // Pick up changes to the state file (from us or the CLI).
         let m = mtime(&state_path);
         if m != seen_mtime || first_load {
@@ -410,7 +479,14 @@ pub fn run() -> Result<()> {
                 Err(e) => failure = Some(e.to_string()),
             }
             first_load = false;
-            refresh(&handle, state.as_ref(), failure.as_deref(), checking);
+            refresh(
+                &handle,
+                &mut icons,
+                cfg.icon_style,
+                state.as_ref(),
+                failure.as_deref(),
+                checking,
+            );
         }
 
         if !checking && Instant::now() >= next_check {
@@ -423,7 +499,14 @@ pub fn run() -> Result<()> {
                 cfg = Config::load_or_create(&paths::config_file()).unwrap_or(cfg);
                 next_check = Instant::now() + interval(&cfg);
                 spawn_check(exe.clone(), tx.clone());
-                refresh(&handle, state.as_ref(), failure.as_deref(), checking);
+                refresh(
+                    &handle,
+                    &mut icons,
+                    cfg.icon_style,
+                    state.as_ref(),
+                    failure.as_deref(),
+                    checking,
+                );
             }
             Ok(Msg::CheckNow) => {}
             Ok(Msg::CheckFinished(result)) => {
@@ -431,7 +514,14 @@ pub fn run() -> Result<()> {
                 failure = result.err();
                 // Force a reload even if the mtime did not move.
                 seen_mtime = None;
-                refresh(&handle, state.as_ref(), failure.as_deref(), checking);
+                refresh(
+                    &handle,
+                    &mut icons,
+                    cfg.icon_style,
+                    state.as_ref(),
+                    failure.as_deref(),
+                    checking,
+                );
             }
             Ok(Msg::Quit) => {
                 handle.shutdown().wait();
@@ -445,13 +535,17 @@ pub fn run() -> Result<()> {
 
 fn refresh(
     handle: &ksni::blocking::Handle<UpdateTray>,
+    icons: &mut icon::Cache,
+    style: Style,
     st: Option<&State>,
     failure: Option<&str>,
     checking: bool,
 ) {
     let view = appearance(st, failure, checking);
+    let pixmaps = icons.get(style, view.badge);
     handle.update(move |t| {
         t.view = view;
+        t.pixmaps = pixmaps;
         t.checking = checking;
     });
 }

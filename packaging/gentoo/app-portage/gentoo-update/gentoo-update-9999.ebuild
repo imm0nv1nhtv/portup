@@ -13,9 +13,12 @@ HOMEPAGE="https://github.com/imm0nv1nhtv/gentoo-update"
 EGIT_REPO_URI="https://github.com/imm0nv1nhtv/gentoo-update.git"
 
 LICENSE="GPL-3+"
-# Dependency crates: every one is available under MIT (most are dual or
-# triple licensed); unicode-ident additionally carries Unicode-3.0.
-LICENSE+=" MIT Unicode-3.0"
+# The tray icon is drawn from the Gentoo logo, embedded in the binary.
+LICENSE+=" CC-BY-SA-2.5"
+# Dependency crates (cargo tree -e normal): most are MIT or dual MIT/Apache;
+# ksni is Unlicense, tiny-skia BSD-3-Clause, arrayref BSD-2-Clause and
+# unicode-ident also carries Unicode-3.0.
+LICENSE+=" BSD BSD-2 MIT Unicode-3.0 Unlicense"
 SLOT="0"
 IUSE="flatpak"
 

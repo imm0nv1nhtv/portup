@@ -14,6 +14,8 @@ pub struct Config {
     /// Arguments placed between the terminal and the command. `None` means
     /// "pick a sensible default for the terminal" (e.g. `-e` for Konsole).
     pub terminal_args: Option<Vec<String>>,
+    /// Look of the Gentoo logo in the tray.
+    pub icon_style: crate::icon::Style,
     pub include_flatpak: bool,
     pub run_glsa: bool,
     pub depclean_always_ask: bool,
@@ -35,6 +37,7 @@ impl Default for Config {
             check_interval_minutes: 60,
             terminal: "konsole".into(),
             terminal_args: None,
+            icon_style: crate::icon::Style::Color,
             include_flatpak: true,
             run_glsa: true,
             depclean_always_ask: true,
@@ -70,6 +73,12 @@ terminal = "konsole"
 # Arguments put between the terminal and the command. Leave unset to use a
 # default suited to the terminal ("-e" for konsole, xterm, alacritty...).
 # terminal_args = ["-e"]
+
+# Tray icon: the Gentoo logo with a status badge.
+#   "color" - the official purple and white logo
+#   "light" - flat white logo, for dark panels
+#   "dark"  - flat dark logo, for light panels
+icon_style = "color"
 
 # Also look for (and apply) Flatpak updates, system and user installations.
 include_flatpak = true
@@ -133,12 +142,16 @@ mod tests {
     #[test]
     fn partial_file_keeps_other_defaults() {
         let c = Config::parse(
-            "terminal = \"foot\"\n[notify]\nnews = false\n",
+            "terminal = \"foot\"\nicon_style = \"dark\"\n[notify]\nnews = false\n",
             Path::new("x"),
         );
         let c = c.ok();
         assert_eq!(c.as_ref().map(|c| c.terminal.as_str()), Some("foot"));
         assert_eq!(c.as_ref().map(|c| c.notify.news), Some(false));
+        assert_eq!(
+            c.as_ref().map(|c| c.icon_style),
+            Some(crate::icon::Style::Dark)
+        );
         assert_eq!(c.as_ref().map(|c| c.notify.updates), Some(true));
         assert_eq!(c.map(|c| c.check_interval_minutes), Some(60));
     }

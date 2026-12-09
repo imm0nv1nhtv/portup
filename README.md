@@ -31,17 +31,33 @@ accurate; every other command is printed as `[dry-run] would run: ...`.
 
 ### Tray icon
 
-| Icon (Breeze) | Meaning |
+The icon is the Gentoo logo with a badge in the lower right corner:
+
+| Badge | Meaning |
 |---|---|
-| `update-none` | Up to date |
-| `update-low` | Updates available |
-| `update-high` | Updates available, but emerge needs a decision from you (blocker, mask, USE change...) |
-| `view-pim-news` | Unread Gentoo news |
-| `security-low` | A GLSA affects an installed package |
-| `dialog-error` | The last check failed |
+| none | Up to date |
+| orange, down arrow | Updates available |
+| yellow, "!" | Updates available, but emerge needs a decision from you (blocker, mask, USE change...) |
+| blue, lines of text | Unread Gentoo news |
+| red, shield | A GLSA affects an installed package |
+| grey, cross | The last check failed |
+| grey, three dots | A check is running (only shown when no other badge is) |
 
 When several apply, the most important wins, from the bottom of this list
-upwards: security, then failure, news, attention, updates.
+upwards: security, then failure, news, attention, updates. Every badge has
+its own shape as well as its own colour, so they can be told apart without
+relying on colour.
+
+`icon_style` in the config picks the logo's look: `color` (the official
+purple and white logo, the default), `light` (flat white, for dark panels)
+or `dark` (flat dark grey, for light panels). Config changes apply as soon
+as the file is saved.
+
+The icons are drawn at run time from the official logo and sent to the
+panel as images, so nothing has to be installed into an icon theme. If
+drawing ever failed, the tray would fall back to Breeze icons (`update-none`,
+`update-low`, `update-high`, `view-pim-news`, `security-low`,
+`dialog-error`).
 
 The tooltip lists counts by type and the time of the last check. A left
 click opens the update in a terminal. The menu has *Update now*, *Check now*,
@@ -184,6 +200,7 @@ run. All keys are optional:
 
 ```toml
 check_interval_minutes = 60     # tray re-check interval (minimum 5)
+icon_style = "color"            # "color", "light" or "dark"
 terminal = "konsole"            # then $TERMINAL, then xdg-terminal-exec
 # terminal_args = ["-e"]        # override how the terminal is told to run a command
 include_flatpak = true
@@ -236,4 +253,14 @@ affiliated with it.
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+The program is licensed under GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+The tray icons are built from the Gentoo "g" logo, copyright Gentoo
+Foundation and Lennart Andre Rolland, licensed under
+[CC BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/). The
+adapted icons (logo plus status badges) are under the same license; see
+[assets/README.md](assets/README.md).
+
+Gentoo is a trademark of the Gentoo Foundation, Inc. and of Förderverein
+Gentoo e.V. gentoo-update is not an official [Gentoo](https://www.gentoo.org/)
+project and is not endorsed by the Gentoo Foundation or the Gentoo project.
