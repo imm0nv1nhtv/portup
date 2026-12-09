@@ -6,7 +6,7 @@ EAPI=8
 # Needs Rust >= 1.89 (edition 2024, File::try_lock); the cargo eclass
 # already requires a newer one, so RUST_MIN_VER is not set.
 
-inherit cargo git-r3 systemd xdg
+inherit cargo desktop git-r3 systemd xdg
 
 DESCRIPTION="Update notifier and helper for Gentoo: Portage, Flatpak, news and GLSAs"
 HOMEPAGE="https://github.com/imm0nv1nhtv/gentoo-update"
@@ -29,7 +29,11 @@ QA_FLAGS_IGNORED="usr/bin/${PN}"
 
 src_unpack() {
 	git-r3_src_unpack
+	# cargo_live_src_unpack runs `cargo fetch` in the current directory,
+	# which is ${WORKDIR} here; Cargo.toml is in ${S}.
+	pushd "${S}" >/dev/null || die
 	cargo_live_src_unpack
+	popd >/dev/null || die
 }
 
 src_install() {
