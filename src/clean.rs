@@ -93,7 +93,9 @@ pub fn run(ctx: &Ctx) -> Result<()> {
         }
     }
 
-    if ctx.cfg.include_flatpak {
+    let have_flatpak =
+        crate::terminal::find_in_path("flatpak", std::env::var("PATH").ok().as_deref());
+    if ctx.cfg.include_flatpak && have_flatpak {
         ui::heading("Unused Flatpak runtimes");
         // flatpak lists what it will remove and asks by itself.
         ctx.exec(&Cmd::new("flatpak").args(["uninstall", "--unused"]))?;

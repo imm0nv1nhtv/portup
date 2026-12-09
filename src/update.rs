@@ -246,7 +246,11 @@ pub fn run(ctx: &Ctx) -> Result<Outcome> {
 
     // g. Flatpak
     step(7, "Flatpak");
-    if ctx.cfg.include_flatpak {
+    let have_flatpak =
+        crate::terminal::find_in_path("flatpak", std::env::var("PATH").ok().as_deref());
+    if ctx.cfg.include_flatpak && !have_flatpak {
+        ui::info("Flatpak is not installed; nothing to do.");
+    } else if ctx.cfg.include_flatpak {
         if ctx.ask("Update Flatpak apps and runtimes (system and user)?", true) {
             ctx.exec(&Cmd::new("flatpak").arg("update"))?;
             ctx.exec(&Cmd::new("flatpak").args(["uninstall", "--unused"]))?;

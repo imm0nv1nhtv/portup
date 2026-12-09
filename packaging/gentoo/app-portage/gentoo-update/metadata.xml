@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>111904644+imm0nv1nhtv@users.noreply.github.com</email>
+		<name>imm0nv1nhtv</name>
+	</maintainer>
+	<use>
+		<flag name="flatpak">Pull in <pkg>sys-apps/flatpak</pkg> so Flatpak apps are checked and updated too</flag>
+	</use>
+	<upstream>
+		<remote-id type="github">imm0nv1nhtv/gentoo-update</remote-id>
+	</upstream>
+</pkgmetadata>

@@ -1,0 +1,63 @@
+# Copyright 2026 imm0nv1nhtv
+# Distributed under the terms of the GNU General Public License v2
+
+EAPI=8
+
+# Needs Rust >= 1.89 (edition 2024, File::try_lock); the cargo eclass
+# already requires a newer one, so RUST_MIN_VER is not set.
+
+inherit cargo git-r3 systemd xdg
+
+DESCRIPTION="Update notifier and helper for Gentoo: Portage, Flatpak, news and GLSAs"
+HOMEPAGE="https://github.com/imm0nv1nhtv/gentoo-update"
+EGIT_REPO_URI="https://github.com/imm0nv1nhtv/gentoo-update.git"
+
+LICENSE="GPL-3+"
+# Dependency crates: every one is available under MIT (most are dual or
+# triple licensed); unicode-ident additionally carries Unicode-3.0.
+LICENSE+=" MIT Unicode-3.0"
+SLOT="0"
+IUSE="flatpak"
+
+RDEPEND="
+	app-portage/gentoolkit
+	sys-apps/portage
+	flatpak? ( sys-apps/flatpak )
+"
+
+QA_FLAGS_IGNORED="usr/bin/${PN}"
+
+src_unpack() {
+	git-r3_src_unpack
+	cargo_live_src_unpack
+}
+
+src_install() {
+	cargo_src_install
+
+	systemd_dounit systemd/${PN}-sync.service systemd/${PN}-sync.timer
+	systemd_douserunit systemd/${PN}-tray.service
+
+	insinto /etc/xdg/autostart
+	doins desktop/${PN}-tray.desktop
+	domenu desktop/${PN}.desktop
+
+	einstalldocs
+}
+
+pkg_postinst() {
+	xdg_pkg_postinst
+
+	elog "To sync the Portage tree daily (sync only, never installs anything):"
+	elog "  systemctl enable --now ${PN}-sync.timer"
+	elog
+	elog "The tray starts at login through /etc/xdg/autostart. To use the"
+	elog "systemd user unit instead (one of the two is enough; a second"
+	elog "instance exits on its own):"
+	elog "  systemctl --user enable --now ${PN}-tray.service"
+	if ! use flatpak; then
+		elog
+		elog "Built without USE=flatpak: Flatpak updates are skipped unless"
+		elog "sys-apps/flatpak is installed."
+	fi
+}

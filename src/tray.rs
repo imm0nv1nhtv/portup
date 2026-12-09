@@ -325,7 +325,33 @@ fn spawn_check(exe: String, tx: Sender<Msg>) {
     });
 }
 
+/// Only one tray per user session: the systemd user unit and the XDG
+/// autostart entry could otherwise both start one. The lock is released
+/// when the process exits.
+fn single_instance() -> Result<Option<std::fs::File>> {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(paths::state_dir);
+    std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
+    let path = dir.join("gentoo-update-tray.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| Error::io(&path, e))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(Error::io(&path, e)),
+    }
+}
+
 pub fn run() -> Result<()> {
+    let Some(_lock) = single_instance()? else {
+        eprintln!("gentoo-update: the tray is already running");
+        return Ok(());
+    };
     let exe: PathBuf = std::env::current_exe()
         .map_err(|e| Error::Other(format!("cannot find own executable: {e}")))?;
     let exe = exe.display().to_string();

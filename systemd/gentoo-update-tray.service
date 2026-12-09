@@ -1,0 +1,12 @@
+[Unit]
+Description=gentoo-update tray icon
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=gentoo-update tray
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target

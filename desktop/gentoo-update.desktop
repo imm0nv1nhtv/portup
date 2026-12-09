@@ -1,0 +1,23 @@
+[Desktop Entry]
+Type=Application
+Name=Gentoo Update
+GenericName=System Update
+Comment=Update Portage packages and Flatpak apps, step by step
+Exec=gentoo-update --hold update
+Icon=system-software-update
+Terminal=true
+Categories=System;PackageManager;
+Keywords=update;upgrade;emerge;portage;flatpak;gentoo;
+Actions=check;clean;tray;
+
+[Desktop Action check]
+Name=Check for Updates
+Exec=gentoo-update --hold check
+
+[Desktop Action clean]
+Name=Clean Caches
+Exec=gentoo-update --hold clean
+
+[Desktop Action tray]
+Name=Start Tray Icon
+Exec=gentoo-update tray

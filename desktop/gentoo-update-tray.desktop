@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Gentoo Update Notifier
+Comment=Tray icon showing pending Portage and Flatpak updates
+Exec=gentoo-update tray
+Icon=system-software-update
+Terminal=false
+NoDisplay=true
+X-KDE-autostart-phase=2

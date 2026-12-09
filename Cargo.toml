@@ -2,6 +2,16 @@
 name = "gentoo-update"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.89"
+description = "Update notifier and helper for Gentoo Linux (Portage, Flatpak, news, GLSAs)"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/imm0nv1nhtv/gentoo-update"
+readme = "README.md"
+keywords = ["gentoo", "portage", "update", "tray", "flatpak"]
+categories = ["command-line-utilities"]
+
+[profile.release]
+lto = true
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }

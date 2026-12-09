@@ -252,6 +252,8 @@ pub fn run(r: &dyn CommandRunner, cfg: &Config, previous: Option<&State>) -> Sta
     if cfg.include_flatpak {
         match flatpak(r) {
             Ok(f) => st.flatpak = f,
+            // Flatpak is optional (USE=-flatpak): absent means nothing to do.
+            Err(Error::Spawn { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => st.errors.push(format!("Flatpak: {e}")),
         }
     }
@@ -450,6 +452,24 @@ mod tests {
         assert!(st.errors.is_empty(), "{:?}", st.errors);
         assert_eq!(st.last_world_update, Some(42));
         assert!(!r.calls.borrow().iter().any(|c| c.starts_with("flatpak")));
+    }
+
+    #[test]
+    fn missing_flatpak_is_not_an_error() {
+        // FakeRunner answers unknown commands with "not found", like a
+        // system without sys-apps/flatpak.
+        let r = FakeRunner::new()
+            .respond(WORLD, Some("real-emerge-world-uptodate.txt"), None, 0)
+            .respond(
+                "eselect news count new",
+                Some("real-eselect-news-count-0.txt"),
+                None,
+                0,
+            )
+            .respond_text("glsa-check -t all", "", 0)
+            .respond_text(PORTAGEQ, "\n\n", 0);
+        let st = run(&r, &Config::default(), None);
+        assert!(st.errors.is_empty(), "{:?}", st.errors);
     }
 
     #[test]
