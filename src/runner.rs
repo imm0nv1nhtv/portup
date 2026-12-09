@@ -118,6 +118,10 @@ pub trait CommandRunner {
     /// Run a command attached to the terminal, feeding `input` to its stdin
     /// (used to page text through `less`).
     fn with_stdin(&self, cmd: &Cmd, input: &str) -> Result<Option<i32>>;
+
+    /// Start a program in the background and do not wait for it (the tray
+    /// uses this to open a terminal). The child is reaped by a thread.
+    fn spawn_detached(&self, cmd: &Cmd) -> Result<()>;
 }
 
 /// Runs commands for real.
@@ -173,6 +177,19 @@ impl CommandRunner for SystemRunner {
         }
         let status = child.wait().map_err(|e| spawn_err(cmd, e))?;
         Ok(status.code())
+    }
+
+    fn spawn_detached(&self, cmd: &Cmd) -> Result<()> {
+        let mut child = build(cmd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| spawn_err(cmd, e))?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
     }
 }
 
@@ -269,6 +286,11 @@ pub mod fake {
         fn with_stdin(&self, cmd: &Cmd, _input: &str) -> Result<Option<i32>> {
             self.calls.borrow_mut().push(cmd.display());
             Ok(Some(0))
+        }
+
+        fn spawn_detached(&self, cmd: &Cmd) -> Result<()> {
+            self.calls.borrow_mut().push(cmd.display());
+            Ok(())
         }
     }
 }

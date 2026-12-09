@@ -2,10 +2,13 @@ mod check;
 mod config;
 mod emerge;
 mod error;
+mod notify;
 mod paths;
 mod report;
 mod runner;
 mod state;
+mod terminal;
+mod tray;
 mod ui;
 
 use std::process::ExitCode;
@@ -88,6 +91,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             ui::page(&runner, &report::pending(&st))?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Tray => tray::run().map(|()| ExitCode::SUCCESS),
         other => Err(error::Error::Other(format!(
             "{other:?} is not implemented yet"
         ))),
