@@ -1,0 +1,10 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+
+!!! The ebuild selected to satisfy "media-libs/mesa" has unmet requirements.
+- media-libs/mesa-26.1.2::gentoo USE="-llvm -vulkan" VIDEO_CARDS="radeonsi"
+
+  The following REQUIRED_USE flag constraints are unsatisfied:
+    video_cards_radeonsi? ( llvm )

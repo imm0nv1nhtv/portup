@@ -1,0 +1,30 @@
+News items:
+  [1]      2018-08-07  Migration required for OpenSSH with LDAP
+  [2]      2019-05-23  Change of ACCEPT_LICENSE default
+  [3]      2020-06-23  sys-libs/pam-1.4.0 upgrade
+  [4]      2021-07-20  Perl 5.34 upgrade now stable
+  [5]      2021-09-29  Possible failure to preserve libraries
+  [6]      2021-10-08  OpenSSH RSA SHA-1 signatures
+  [7]      2021-10-18  migrating from glibc[crypt] to libxcrypt in stable
+  [8]      2022-07-29  PipeWire sound server migration
+  [9]      2022-11-19  LVM2 default USE flag change
+  [10]     2022-12-01  /usr merge for systemd users
+  [11]     2022-12-27  Introduction of app-alternatives ebuilds
+  [12]     2023-05-11  OpenSSH directory configuration changes
+  [13]     2023-05-21  Plasma Profile to enable PipeWire, Wayland support
+  [14]     2023-11-20  CUPS no longer directly depends on its filters
+  [15]     2024-01-18  Merging of installkernel-gentoo and installkernel-sys...
+  [16]     2024-02-01  GRUB upgrades
+  [17]     2024-01-30  installkernel new USE flag systemd-boot
+  [18]     2024-02-26  installkernel is no longer implicitly installed
+  [19]     2024-05-06  media-video/wireplumber-0.5.2 may break on upgrade
+  [20]     2024-05-07  dev-lang/perl useflags become a PERL_FEATURES use-expand
+  [21]     2024-05-17  Changes to dracut kernel module/microcode handling
+  [22]     2024-08-09  dracut module config changes
+  [23]     2025-02-03  Dracut changed default for hostonly setting
+  [24]     2025-05-24  nftables systemd service change
+  [25]     2025-10-07  Cache-enabled sync mirrors only for official repos
+  [26]     2025-11-01  Portage to verify git-synced ::gentoo per default
+  [27]     2026-01-15  Desktop Profile to enable PipeWire support
+  [28]     2026-05-03  Portage binpkg changes
+  [29]     2026-05-08  Dracut changed default for hostonly_cmdline setting

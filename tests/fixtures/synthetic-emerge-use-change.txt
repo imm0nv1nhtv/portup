@@ -1,0 +1,33 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took 5.40 s (backtrack: 0/20).
+
+[ebuild     U  ] media-video/ffmpeg-8.0.1:0/60.62.62::gentoo [8.0:0/60.62.62::gentoo]
+[ebuild   R    ] media-libs/libvpx-1.15.2:0/11::gentoo  USE="postproc*"
+
+The following USE changes are necessary to proceed:
+ (see "package.use" in the portage(5) man page for more details)
+# required by media-video/ffmpeg-8.0.1::gentoo[vpx]
+# required by kde-apps/ffmpegthumbs-25.08.3::gentoo
+# required by @selected
+# required by @world (argument)
+>=media-libs/libvpx-1.15.2 postproc
+
+The following keyword changes are necessary to proceed:
+ (see "package.accept_keywords" in the portage(5) man page for more details)
+# required by @selected
+# required by @world (argument)
+=app-misc/foo-2.0 ~amd64
+
+The following license changes are necessary to proceed:
+ (see "package.license" in the portage(5) man page for more details)
+# required by @selected
+# required by @world (argument)
+>=sys-kernel/linux-firmware-20261201 linux-fw-redistributable
+
+Use --autounmask-write to write changes to config files (honoring
+CONFIG_PROTECT). Carefully examine the list of proposed changes,
+paying special attention to mask or keyword changes that may expose
+experimental or unstable packages.

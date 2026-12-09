@@ -1,0 +1,4 @@
+
+These are the packages that would be merged, in order:
+
+[ebuild     UD ] sys-apps/less-704 [710]

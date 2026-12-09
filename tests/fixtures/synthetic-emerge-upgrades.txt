@@ -1,0 +1,17 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took 18.42 s (backtrack: 0/20).
+
+[ebuild     U  ] dev-libs/openssl-3.5.4:0/3::gentoo [3.5.3:0/3::gentoo] USE="asm -fips -ktls -rfc3779 -sctp -static-libs -test -tls-compression -vanilla -verify-sig" CPU_FLAGS_X86="sse2" 18210 KiB
+[ebuild  NS    ] sys-kernel/gentoo-kernel-bin-6.18.70:6.18.70::gentoo [6.18.67:6.18.67::gentoo] USE="initramfs -debug -generic-uki -test -verify-sig" 63412 KiB
+[ebuild  N     ] dev-python/trove-classifiers-2026.11.4::gentoo  PYTHON_TARGETS="python3_13 -python3_12 -python3_14" 16 KiB
+[ebuild   R    ] kde-plasma/kwin-6.5.4:6::gentoo  USE="X*" 0 KiB
+[binary     U  ] app-editors/vscode-1.107.0::gentoo [1.106.2::gentoo] 0 KiB
+[ebuild     U  ] www-client/firefox-bin-146.0:rapid::gentoo [145.0.2:rapid::gentoo] 82110 KiB
+[ebuild     UD ] media-libs/libplacebo-7.351.0:0/351::gentoo [7.360.0:0/360::gentoo] 1630 KiB
+[ebuild     U  ] x11-fonts/font-adobe-100dpi-1.0.4-r1::gentoo [1.0.4::gentoo] 0 KiB
+[ebuild     U  ] dev-lang/python-3.13.11_p1:3.13::gentoo [3.13.9_p2:3.13::gentoo] 20480 KiB
+
+Total: 9 packages (6 upgrades, 1 downgrade, 1 new, 1 in new slot, 1 reinstall), Size of downloads: 181858 KiB

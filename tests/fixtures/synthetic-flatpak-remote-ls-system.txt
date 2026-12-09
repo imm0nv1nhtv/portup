@@ -1,0 +1,3 @@
+org.kde.okular	25.08.3	stable	flathub
+com.valvesoftware.Steam	1.0.0.85	stable	flathub
+org.freedesktop.Platform.GL.default	25.08.4	25.08	flathub

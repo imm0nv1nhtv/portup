@@ -1,0 +1,68 @@
+
+ * Always study the list of packages to be cleaned for any obvious
+ * mistakes. Packages that are part of the world set will always
+ * be kept.  They can be manually added to this set with
+ * `emerge --noreplace <atom>`.  Packages that are listed in
+ * package.provided (see portage(5)) will be removed by
+ * depclean, even if they are part of the world set.
+ * 
+ * As a safety measure, depclean will not remove any packages
+ * unless *all* required dependencies have been resolved.  As a
+ * consequence of this, it often becomes necessary to run 
+ * `emerge --update --newuse --deep @world` prior to depclean.
+
+Calculating dependencies ... done!
+>>> Calculating removal order...
+
+>>> These are the packages that would be unmerged:
+
+ sys-apps/ethtool
+    selected: 7.2 
+   protected: none 
+     omitted: none 
+
+ dev-python/pyudev
+    selected: 0.24.5 
+   protected: none 
+     omitted: none 
+
+ dev-python/python-linux-procfs
+    selected: 0.7.4 
+   protected: none 
+     omitted: none 
+
+ dev-python/pyinotify
+    selected: 0.9.6-r1 
+   protected: none 
+     omitted: none 
+
+ dev-python/decorator
+    selected: 5.3.1 
+   protected: none 
+     omitted: none 
+
+ dev-python/configobj
+    selected: 5.0.9 
+   protected: none 
+     omitted: none 
+
+ dev-lang/go-bootstrap
+    selected: 1.24.6 
+   protected: none 
+     omitted: none 
+
+ dev-python/six
+    selected: 1.17.0 
+   protected: none 
+     omitted: none 
+
+All selected packages: =dev-lang/go-bootstrap-1.24.6 =dev-python/decorator-5.3.1 =dev-python/pyinotify-0.9.6-r1 =sys-apps/ethtool-7.2 =dev-python/configobj-5.0.9 =dev-python/pyudev-0.24.5 =dev-python/six-1.17.0 =dev-python/python-linux-procfs-0.7.4
+
+>>> 'Selected' packages are slated for removal.
+>>> 'Protected' and 'omitted' packages will not be removed.
+
+Packages installed:   1042
+Packages in world:    33
+Packages in system:   50
+Required packages:    1034
+Number to remove:     8

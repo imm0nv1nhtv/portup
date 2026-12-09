@@ -1,0 +1,9 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+
+emerge: there are no ebuilds to satisfy "dev-libs/removed-lib".
+(dependency required by "app-misc/foo-1.0::local" [installed])
+(dependency required by "@selected" [set])
+(dependency required by "@world" [argument])

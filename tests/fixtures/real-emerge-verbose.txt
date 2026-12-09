@@ -1,0 +1,11 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took 1.01 s (backtrack: 0/20).
+
+[ebuild  N     ] app-misc/neofetch-7.1.0-r1::gentoo  94 KiB
+[ebuild   R    ] sys-apps/less-710::gentoo  USE="pcre -test -verify-sig" 994 KiB
+[ebuild   R    ] app-misc/fastfetch-2.70.0::gentoo  USE="X dbus opengl vaapi vulkan wayland xcb -chafa -drm -efl -elf -gnome -imagemagick -lua -opencl -sqlite -test -vdpau -xrandr" LUA_SINGLE_TARGET="-lua5-3 -lua5-4" 0 KiB
+
+Total: 3 packages (1 new, 2 reinstalls), Size of downloads: 1087 KiB

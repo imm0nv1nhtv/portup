@@ -1,0 +1,1 @@
+org.mozilla.Thunderbird	146.0	stable	flathub

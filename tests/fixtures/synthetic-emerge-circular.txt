@@ -1,0 +1,20 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took 7.88 s (backtrack: 0/20).
+
+[ebuild     U  ] dev-python/setuptools-80.9.0 [80.3.1]
+[ebuild     U  ] dev-python/wheel-0.45.1 [0.45.0]
+
+ * Error: circular dependencies:
+
+(dev-python/setuptools-80.9.0:0/0::gentoo, ebuild scheduled for merge) depends on
+ (dev-python/wheel-0.45.1:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+  (dev-python/setuptools-80.9.0:0/0::gentoo, ebuild scheduled for merge) (buildtime)
+
+It might be possible to break this cycle
+by applying the following change:
+- dev-python/wheel-0.45.1 (Change USE: -test)
+
+Note that this change can be reverted, once the package has been installed.

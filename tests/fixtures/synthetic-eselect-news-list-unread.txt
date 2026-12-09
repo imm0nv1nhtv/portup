@@ -1,0 +1,7 @@
+News items:
+  [27]     2026-01-15  Desktop Profile to enable PipeWire support
+  [28]     2026-05-03  Portage binpkg changes
+  [29]     2026-05-08  Dracut changed default for hostonly_cmdline setting
+  [30]  N  2026-11-20  Python 3.14 becomes the default target
+  [31]  N  2026-12-01  sys-libs/glibc-2.43 requires kernel >= 4.19
+  [32]  N  2026-12-05  KDE Plasma 6.6 upgrade notes

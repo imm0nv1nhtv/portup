@@ -1,0 +1,6 @@
+
+These are the packages that would be merged, in order:
+
+[ebuild     UD ] sys-apps/less-704::gentoo [710::gentoo] USE="pcre -test -verify-sig" 974 KiB
+
+Total: 1 package (1 downgrade), Size of downloads: 974 KiB

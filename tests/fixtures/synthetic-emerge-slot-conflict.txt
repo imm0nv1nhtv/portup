@@ -1,0 +1,26 @@
+
+These are the packages that would be merged, in order:
+
+Calculating dependencies ... done!
+Dependency resolution took 41.07 s (backtrack: 20/20).
+
+!!! Multiple package instances within a single package slot have been pulled
+!!! into the dependency graph, resulting in a slot conflict:
+
+dev-libs/icu:0
+
+  (dev-libs/icu-78.1:0/78.1::gentoo, ebuild scheduled for merge) USE="-debug -doc -examples -static-libs -test" ABI_X86="(64) -32 (-x32)" pulled in by
+    >=dev-libs/icu-78:0/78.1= required by (dev-qt/qtbase-6.10.1:6/6.10.1::gentoo, ebuild scheduled for merge)
+
+  (dev-libs/icu-77.1:0/77.1::gentoo, installed) USE="-debug -doc -examples -static-libs -test" ABI_X86="(64) -32 (-x32)" pulled in by
+    dev-libs/icu:0/77.1= required by (app-office/libreoffice-bin-25.8.3:0/0::gentoo, installed)
+
+It may be possible to solve this problem by using package.mask to
+prevent one of those packages from being selected. However, it is also
+possible that conflicting dependencies exist such that they are impossible to
+satisfy simultaneously.  If such a conflict exists in the dependencies
+of two different packages, then those packages can not be installed
+simultaneously.
+
+For more information, see MASKED PACKAGES section in the emerge man page or
+refer to the Gentoo Handbook.

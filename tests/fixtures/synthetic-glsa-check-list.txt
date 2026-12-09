@@ -1,0 +1,2 @@
+202611-13 [N] PHP: Multiple Vulnerabilities ( dev-lang/php )
+202612-02 [N] Mozilla Firefox: Multiple Vulnerabilities ( www-client/firefox www-client/firefox-bin )
