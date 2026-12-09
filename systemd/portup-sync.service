@@ -1,5 +1,5 @@
 [Unit]
-Description=Sync the Portage repositories (gentoo-update)
+Description=Sync the Portage repositories (portup)
 Documentation=man:emaint(1)
 Wants=network-online.target
 After=network-online.target
@@ -8,6 +8,6 @@ After=network-online.target
 Type=oneshot
 # Only refreshes the repositories: never installs, updates or removes
 # packages. The bare name is looked up in /usr/local/bin and /usr/bin.
-ExecStart=gentoo-update sync
+ExecStart=portup sync
 Nice=19
 IOSchedulingClass=idle

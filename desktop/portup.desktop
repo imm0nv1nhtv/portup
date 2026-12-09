@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Gentoo Update
+Name=portup
 GenericName=System Update
 Comment=Update Portage packages and Flatpak apps, step by step
-Exec=gentoo-update --hold update
+Exec=portup --hold update
 Icon=system-software-update
 Terminal=true
 Categories=System;PackageManager;
@@ -12,12 +12,12 @@ Actions=check;clean;tray;
 
 [Desktop Action check]
 Name=Check for Updates
-Exec=gentoo-update --hold check
+Exec=portup --hold check
 
 [Desktop Action clean]
 Name=Clean Caches
-Exec=gentoo-update --hold clean
+Exec=portup --hold clean
 
 [Desktop Action tray]
 Name=Start Tray Icon
-Exec=gentoo-update tray
+Exec=portup tray

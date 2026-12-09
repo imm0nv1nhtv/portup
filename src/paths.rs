@@ -3,7 +3,7 @@
 use std::env;
 use std::path::PathBuf;
 
-pub const APP: &str = "gentoo-update";
+pub const APP: &str = "portup";
 
 fn xdg_dir(var: &str, fallback: &str) -> PathBuf {
     match env::var_os(var) {

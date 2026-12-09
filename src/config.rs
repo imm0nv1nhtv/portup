@@ -1,4 +1,4 @@
-//! User configuration: `$XDG_CONFIG_HOME/gentoo-update/config.toml`.
+//! User configuration: `$XDG_CONFIG_HOME/portup/config.toml`.
 
 use std::path::Path;
 
@@ -59,7 +59,7 @@ impl Default for NotifyConfig {
 
 /// Written on first run. Every value equals the built-in default, so the
 /// file documents the options without changing behaviour.
-pub const DEFAULT_CONFIG: &str = r#"# gentoo-update configuration.
+pub const DEFAULT_CONFIG: &str = r#"# portup configuration.
 # Every setting below shows its default value; delete a line to go back to it.
 
 # How often the tray re-reads the Portage tree and Flatpak remotes, in minutes.

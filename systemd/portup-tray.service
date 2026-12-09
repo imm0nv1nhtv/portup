@@ -1,10 +1,10 @@
 [Unit]
-Description=gentoo-update tray icon
+Description=portup tray icon
 PartOf=graphical-session.target
 After=graphical-session.target
 
 [Service]
-ExecStart=gentoo-update tray
+ExecStart=portup tray
 Restart=on-failure
 RestartSec=10
 

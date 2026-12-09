@@ -1,5 +1,5 @@
 [Unit]
-Description=Daily Portage repository sync (gentoo-update)
+Description=Daily Portage repository sync (portup)
 
 [Timer]
 OnCalendar=daily

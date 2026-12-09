@@ -668,7 +668,7 @@ mod tests {
             prompt,
             paths: paths.clone(),
             dry_run,
-            exe: "/usr/bin/gentoo-update".into(),
+            exe: "/usr/bin/portup".into(),
             state_path: paths.vdb.with_file_name("state.json"),
         }
     }

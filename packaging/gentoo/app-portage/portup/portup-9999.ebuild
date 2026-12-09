@@ -9,8 +9,8 @@ EAPI=8
 inherit cargo desktop git-r3 systemd xdg
 
 DESCRIPTION="Update notifier and helper for Gentoo: Portage, Flatpak, news and GLSAs"
-HOMEPAGE="https://github.com/imm0nv1nhtv/gentoo-update"
-EGIT_REPO_URI="https://github.com/imm0nv1nhtv/gentoo-update.git"
+HOMEPAGE="https://github.com/imm0nv1nhtv/portup"
+EGIT_REPO_URI="https://github.com/imm0nv1nhtv/portup.git"
 
 LICENSE="GPL-3+"
 # The tray icon is drawn from the Gentoo logo, embedded in the binary.

@@ -87,16 +87,10 @@ mod tests {
     fn konsole_by_default() -> std::io::Result<()> {
         let d = fake_path(&["konsole", "foot"])?;
         let p = d.path().to_str();
-        let c = command(
-            &Config::default(),
-            Some("foot"),
-            p,
-            "gentoo-update",
-            &["update"],
-        );
+        let c = command(&Config::default(), Some("foot"), p, "portup", &["update"]);
         assert_eq!(
             c.map(|c| c.display()).as_deref(),
-            Some("konsole -e gentoo-update update")
+            Some("konsole -e portup update")
         );
         Ok(())
     }

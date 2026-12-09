@@ -1,11 +1,11 @@
 [package]
-name = "gentoo-update"
+name = "portup"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Update notifier and helper for Gentoo Linux (Portage, Flatpak, news, GLSAs)"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/imm0nv1nhtv/gentoo-update"
+repository = "https://github.com/imm0nv1nhtv/portup"
 readme = "README.md"
 keywords = ["gentoo", "portage", "update", "tray", "flatpak"]
 categories = ["command-line-utilities"]

@@ -27,7 +27,7 @@ pub fn timer_status(r: &dyn CommandRunner) -> String {
         "ActiveState",
         "-p",
         "LastTriggerUSec",
-        "gentoo-update-sync.timer",
+        "portup-sync.timer",
     ]);
     let Ok(out) = r.output(&cmd) else {
         return "unknown (systemctl not available)".into();
@@ -41,7 +41,7 @@ pub fn timer_status(r: &dyn CommandRunner) -> String {
             .to_string()
     };
     if field("LoadState") == "not-found" {
-        return "not installed (see README: gentoo-update-sync.timer)".into();
+        return "not installed (see README: portup-sync.timer)".into();
     }
     let last = field("LastTriggerUSec");
     let last = if last.is_empty() || last == "n/a" {
@@ -57,7 +57,7 @@ pub fn render(st: Option<&State>, paths: &SysPaths, timer: &str) -> String {
     let row = |s: &mut String, k: &str, v: &str| {
         let _ = writeln!(s, "  {k:<20} {v}");
     };
-    s.push_str("gentoo-update status\n\n");
+    s.push_str("portup status\n\n");
 
     match st.and_then(|st| st.checked_at.map(|t| (st, t))) {
         Some((st, t)) => {
@@ -81,7 +81,7 @@ pub fn render(st: Option<&State>, paths: &SysPaths, timer: &str) -> String {
                     &mut s,
                     "Needs attention:",
                     &format!(
-                        "{} emerge problem(s), see `gentoo-update list`",
+                        "{} emerge problem(s), see `portup list`",
                         st.attention.len()
                     ),
                 );
@@ -92,7 +92,7 @@ pub fn render(st: Option<&State>, paths: &SysPaths, timer: &str) -> String {
                 row(&mut s, "Check problems:", &st.errors.len().to_string());
             }
         }
-        None => row(&mut s, "Last check:", "never (run `gentoo-update check`)"),
+        None => row(&mut s, "Last check:", "never (run `portup check`)"),
     }
 
     row(
@@ -128,7 +128,7 @@ mod tests {
     use crate::runner::fake::FakeRunner;
 
     const SHOW: &str =
-        "systemctl show -p LoadState -p ActiveState -p LastTriggerUSec gentoo-update-sync.timer";
+        "systemctl show -p LoadState -p ActiveState -p LastTriggerUSec portup-sync.timer";
 
     #[test]
     fn timer_states() {

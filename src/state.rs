@@ -1,4 +1,4 @@
-//! The state file `$XDG_STATE_HOME/gentoo-update/state.json`.
+//! The state file `$XDG_STATE_HOME/portup/state.json`.
 //!
 //! The CLI writes it, the tray only reads it. Writes go to a temporary file
 //! that is then renamed, so a reader never sees half a file.

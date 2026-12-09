@@ -13,7 +13,7 @@ pub fn pending(st: &State) -> String {
         Some(t) => {
             let _ = writeln!(s, "Last check: {}", format_time(t));
         }
-        None => s.push_str("No check has run yet: run `gentoo-update check`.\n"),
+        None => s.push_str("No check has run yet: run `portup check`.\n"),
     }
 
     if !st.errors.is_empty() {
@@ -81,7 +81,7 @@ pub fn pending(st: &State) -> String {
     if st.news.unread > 0 {
         let _ = writeln!(
             s,
-            "\nUnread news: {} (read with `gentoo-update news`)",
+            "\nUnread news: {} (read with `portup news`)",
             st.news.unread
         );
         for t in &st.news.titles {

@@ -1,4 +1,4 @@
-# gentoo-update
+# portup
 
 An update notifier and helper for Gentoo Linux. It puts a tray icon in your
 panel (built for KDE Plasma 6 on Wayland, and works with any
@@ -16,14 +16,14 @@ timer that syncs the repositories, and it never installs anything.
 
 | Command | What it does |
 |---|---|
-| `gentoo-update check` | Lists pending updates without changing anything: Portage upgrades, new dependencies, rebuilds and downgrades (from `emerge -puDN --with-bdeps=y @world`), Flatpak updates (system and user), unread news, GLSAs affecting the system, and `._cfg*` files waiting for `dispatch-conf`. Blockers, masked packages, required USE/keyword/license changes and circular dependencies show up as "needs attention" instead of failing the check. The result is saved to `$XDG_STATE_HOME/gentoo-update/state.json`. |
-| `gentoo-update list` | Shows the result of the last check (in a pager on a terminal). |
-| `gentoo-update update [--dry-run]` | The interactive full update (see [The update steps](#the-update-steps)). |
-| `gentoo-update clean [--dry-run]` | `eclean-dist --deep` and `eclean-pkg --deep`, each previewed with `--pretend` first, then `flatpak uninstall --unused`; prints sizes before and after. |
-| `gentoo-update status` | One screen with the last check, the age of the Portage tree, the sync timer, the last `@world` update, and whether a reboot is needed. |
-| `gentoo-update news` | Unread news in a pager (`eselect news read new`, which marks the items as read). |
-| `gentoo-update sync` | `emaint sync -a`. Root only, used by the systemd timer. As a normal user it explains this and exits with code 77. |
-| `gentoo-update tray` | The tray applet. |
+| `portup check` | Lists pending updates without changing anything: Portage upgrades, new dependencies, rebuilds and downgrades (from `emerge -puDN --with-bdeps=y @world`), Flatpak updates (system and user), unread news, GLSAs affecting the system, and `._cfg*` files waiting for `dispatch-conf`. Blockers, masked packages, required USE/keyword/license changes and circular dependencies show up as "needs attention" instead of failing the check. The result is saved to `$XDG_STATE_HOME/portup/state.json`. |
+| `portup list` | Shows the result of the last check (in a pager on a terminal). |
+| `portup update [--dry-run]` | The interactive full update (see [The update steps](#the-update-steps)). |
+| `portup clean [--dry-run]` | `eclean-dist --deep` and `eclean-pkg --deep`, each previewed with `--pretend` first, then `flatpak uninstall --unused`; prints sizes before and after. |
+| `portup status` | One screen with the last check, the age of the Portage tree, the sync timer, the last `@world` update, and whether a reboot is needed. |
+| `portup news` | Unread news in a pager (`eselect news read new`, which marks the items as read). |
+| `portup sync` | `emaint sync -a`. Root only, used by the systemd timer. As a normal user it explains this and exits with code 77. |
+| `portup tray` | The tray applet. |
 
 `--dry-run` changes nothing. Read-only queries (`emerge --pretend`,
 `eclean --pretend`, `eselect news count`...) still run so the preview is
@@ -70,7 +70,7 @@ sends a desktop notification when:
 
 - pending updates go from none to some. The same set of updates is never
   announced twice, even across restarts; this is recorded in
-  `$XDG_STATE_HOME/gentoo-update/notified.json`;
+  `$XDG_STATE_HOME/portup/notified.json`;
 - the number of unread news items grows;
 - a GLSA that was not reported before affects the system.
 
@@ -90,7 +90,7 @@ Only one tray runs per session: a second instance exits straight away.
 
 ### From the local overlay ebuild (recommended)
 
-The live ebuild is in `packaging/gentoo/app-portage/gentoo-update/`. It
+The live ebuild is in `packaging/gentoo/app-portage/portup/`. It
 builds from the Git repository and installs the binary, the systemd units,
 the autostart entry and a desktop entry.
 
@@ -102,42 +102,42 @@ printf 'masters = gentoo\nthin-manifests = true\n' | sudo tee /var/db/repos/loca
 printf '[local]\nlocation = /var/db/repos/local\n' | sudo tee /etc/portage/repos.conf/local.conf
 
 # Add the ebuild and its Manifest.
-sudo mkdir -p /var/db/repos/local/app-portage/gentoo-update
-sudo cp packaging/gentoo/app-portage/gentoo-update/* /var/db/repos/local/app-portage/gentoo-update/
-sudo ebuild /var/db/repos/local/app-portage/gentoo-update/gentoo-update-9999.ebuild manifest
+sudo mkdir -p /var/db/repos/local/app-portage/portup
+sudo cp packaging/gentoo/app-portage/portup/* /var/db/repos/local/app-portage/portup/
+sudo ebuild /var/db/repos/local/app-portage/portup/portup-9999.ebuild manifest
 
 # A live ebuild has no keywords.
-echo 'app-portage/gentoo-update **' | sudo tee /etc/portage/package.accept_keywords/gentoo-update
-echo 'app-portage/gentoo-update flatpak' | sudo tee /etc/portage/package.use/gentoo-update
+echo 'app-portage/portup **' | sudo tee /etc/portage/package.accept_keywords/portup
+echo 'app-portage/portup flatpak' | sudo tee /etc/portage/package.use/portup
 
-sudo emerge --ask app-portage/gentoo-update
+sudo emerge --ask app-portage/portup
 ```
 
-The ebuild fetches from `https://github.com/imm0nv1nhtv/gentoo-update.git`.
+The ebuild fetches from `https://github.com/imm0nv1nhtv/portup.git`.
 To build from a local checkout instead (for example before pushing), point
 git-r3 at it for that one emerge:
 
 ```sh
-sudo EGIT_OVERRIDE_REPO_IMM0NV1NHTV_GENTOO_UPDATE=file:///home/you/Projects/gentoo-update \
-    emerge --ask app-portage/gentoo-update
+sudo EGIT_OVERRIDE_REPO_IMM0NV1NHTV_PORTUP=file:///home/you/Projects/portup \
+    emerge --ask app-portage/portup
 ```
 
 ### By hand
 
 ```sh
 cargo build --release
-sudo install -Dm755 target/release/gentoo-update /usr/local/bin/gentoo-update
-sudo install -Dm644 systemd/gentoo-update-sync.service systemd/gentoo-update-sync.timer \
+sudo install -Dm755 target/release/portup /usr/local/bin/portup
+sudo install -Dm644 systemd/portup-sync.service systemd/portup-sync.timer \
     -t /etc/systemd/system/
-install -Dm644 desktop/gentoo-update.desktop -t ~/.local/share/applications/
+install -Dm644 desktop/portup.desktop -t ~/.local/share/applications/
 ```
 
-The units call `gentoo-update` by name, which systemd finds in both
+The units call `portup` by name, which systemd finds in both
 `/usr/local/bin` and `/usr/bin`, so they work with either installation.
 
 ## The sync timer
 
-`gentoo-update-sync.timer` runs `gentoo-update sync` (that is, `emaint sync
+`portup-sync.timer` runs `portup sync` (that is, `emaint sync
 -a`) as root once a day, at a random time within an hour of midnight
 (`RandomizedDelaySec=1h`), and catches up after the machine was off
 (`Persistent=true`). It runs at `Nice=19` with idle I/O priority. It only
@@ -145,31 +145,31 @@ refreshes the repositories: it never installs, updates or removes packages.
 
 ```sh
 sudo systemctl daemon-reload            # after installing by hand
-sudo systemctl enable --now gentoo-update-sync.timer
-systemctl list-timers gentoo-update-sync.timer
-journalctl -u gentoo-update-sync.service
+sudo systemctl enable --now portup-sync.timer
+systemctl list-timers portup-sync.timer
+journalctl -u portup-sync.service
 ```
 
 ## Starting the tray at login
 
 Choose one of these two:
 
-- **XDG autostart:** the ebuild installs `/etc/xdg/autostart/gentoo-update-tray.desktop`,
+- **XDG autostart:** the ebuild installs `/etc/xdg/autostart/portup-tray.desktop`,
   so this works with no extra steps. When installing by hand:
-  `install -Dm644 desktop/gentoo-update-tray.desktop -t ~/.config/autostart/`
+  `install -Dm644 desktop/portup-tray.desktop -t ~/.config/autostart/`
 - **systemd user unit:** this gives restart on failure and logs in the
-  journal (`journalctl --user -u gentoo-update-tray`).
+  journal (`journalctl --user -u portup-tray`).
   ```sh
-  # by hand only: install -Dm644 systemd/gentoo-update-tray.service -t ~/.config/systemd/user/
+  # by hand only: install -Dm644 systemd/portup-tray.service -t ~/.config/systemd/user/
   systemctl --user daemon-reload
-  systemctl --user enable --now gentoo-update-tray.service
+  systemctl --user enable --now portup-tray.service
   ```
 
 If both are active, the second tray notices the first and exits.
 
 ## The update steps
 
-`gentoo-update update` asks before each step; answering *no* skips it.
+`portup update` asks before each step; answering *no* skips it.
 Every command is printed before it runs.
 
 | # | Step | Command(s) | Handbook / wiki |
@@ -182,7 +182,7 @@ Every command is printed before it runs.
 | 6 | **Configuration files.** Looks for `._cfg????_*` files under CONFIG_PROTECT (minus CONFIG_PROTECT_MASK). Root-only directories are searched with `sudo -n find`. | `sudo dispatch-conf` | [Portage tools: dispatch-conf](https://wiki.gentoo.org/wiki/Handbook:AMD64/Portage/Tools#dispatch-conf) |
 | 7 | **Flatpak.** System and user installations; `flatpak` asks for confirmation itself. | `flatpak update`, `flatpak uninstall --unused` | [Flatpak](https://wiki.gentoo.org/wiki/Flatpak) |
 | 8 | **Kernel and boot loader.** If a newer kernel than the running one is installed, a reboot is recommended. If `/boot/grub/grub.cfg` exists but does not mention the new kernel, you are offered to regenerate it. | `sudo grub-mkconfig -o /boot/grub/grub.cfg` | [Distribution kernels: Upgrading and cleaning up](https://wiki.gentoo.org/wiki/Handbook:AMD64/Installation/Kernel#Upgrading_and_cleaning_up), [Bootloader](https://wiki.gentoo.org/wiki/Handbook:AMD64/Installation/Bootloader) |
-| 9 | **Programs using replaced libraries.** Scans `/proc/*/maps` for mapped files marked `(deleted)`, maps each process to its systemd unit through its cgroup, and suggests `systemctl restart` commands, applications to restart, or a reboot (for PID 1, D-Bus, logind, the display manager or the Plasma session). Other users' processes are scanned by running `sudo -n gentoo-update scan-deleted`. | suggestions only | none in the Handbook |
+| 9 | **Programs using replaced libraries.** Scans `/proc/*/maps` for mapped files marked `(deleted)`, maps each process to its systemd unit through its cgroup, and suggests `systemctl restart` commands, applications to restart, or a reboot (for PID 1, D-Bus, logind, the display manager or the Plasma session). Other users' processes are scanned by running `sudo -n portup scan-deleted`. | suggestions only | none in the Handbook |
 
 At the end you get a summary (reboot needed or not), and the state is
 refreshed so the tray updates.
@@ -194,8 +194,8 @@ prompts.
 
 ## Configuration
 
-`$XDG_CONFIG_HOME/gentoo-update/config.toml` (usually
-`~/.config/gentoo-update/config.toml`) is created with comments on first
+`$XDG_CONFIG_HOME/portup/config.toml` (usually
+`~/.config/portup/config.toml`) is created with comments on first
 run. All keys are optional:
 
 ```toml
@@ -221,9 +221,9 @@ go unnoticed.
 
 | Path | Written by | Contents |
 |---|---|---|
-| `$XDG_STATE_HOME/gentoo-update/state.json` | CLI | Result of the last check, time of the last `@world` update |
-| `$XDG_STATE_HOME/gentoo-update/notified.json` | tray | What has already been notified |
-| `$XDG_RUNTIME_DIR/gentoo-update-tray.lock` | tray | Single-instance lock |
+| `$XDG_STATE_HOME/portup/state.json` | CLI | Result of the last check, time of the last `@world` update |
+| `$XDG_STATE_HOME/portup/notified.json` | tray | What has already been notified |
+| `$XDG_RUNTIME_DIR/portup-tray.lock` | tray | Single-instance lock |
 
 ## Development
 
@@ -247,7 +247,7 @@ affected GLSAs...). The emerge output parser lives in `src/emerge.rs`.
 The user experience is modelled on
 [Arch-Update](https://github.com/Antiz96/arch-update) by Robin Candau: a tray
 icon for pending updates, news shown before updating, and post-update
-checks. gentoo-update is an independent project written from scratch for
+checks. portup is an independent project written from scratch for
 Gentoo's tools. It shares no code, text or icons with Arch-Update and is not
 affiliated with it.
 
@@ -262,5 +262,5 @@ adapted icons (logo plus status badges) are under the same license; see
 [assets/README.md](assets/README.md).
 
 Gentoo is a trademark of the Gentoo Foundation, Inc. and of Förderverein
-Gentoo e.V. gentoo-update is not an official [Gentoo](https://www.gentoo.org/)
+Gentoo e.V. portup is not an official [Gentoo](https://www.gentoo.org/)
 project and is not endorsed by the Gentoo Foundation or the Gentoo project.

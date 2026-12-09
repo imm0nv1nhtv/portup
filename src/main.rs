@@ -78,7 +78,7 @@ fn main() -> ExitCode {
     let code = match run(&cli) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("gentoo-update: {e}");
+            eprintln!("portup: {e}");
             ExitCode::FAILURE
         }
     };
@@ -141,7 +141,7 @@ fn cmd_check(r: &dyn CommandRunner, quiet: bool) -> Result<ExitCode> {
         print!("{}", report::pending(&st));
     } else {
         for e in &st.errors {
-            eprintln!("gentoo-update: {e}");
+            eprintln!("portup: {e}");
         }
     }
     Ok(if st.errors.is_empty() {
@@ -185,7 +185,7 @@ fn cmd_update(r: &dyn CommandRunner, dry_run: bool) -> Result<ExitCode> {
         ui::info(&if left == 0 {
             "Everything is up to date.".to_string()
         } else {
-            format!("{left} update(s) still pending (see `gentoo-update list`).")
+            format!("{left} update(s) still pending (see `portup list`).")
         });
     }
     Ok(if out.stopped_early {
@@ -240,8 +240,8 @@ const EX_NOPERM: u8 = 77;
 fn cmd_sync(r: &dyn CommandRunner) -> Result<ExitCode> {
     if system::effective_uid() != Some(0) {
         eprintln!(
-            "gentoo-update sync must run as root. It is meant for the \
-gentoo-update-sync.timer system unit, which syncs the Portage repositories \
+            "portup sync must run as root. It is meant for the \
+portup-sync.timer system unit, which syncs the Portage repositories \
 daily without installing anything.\nTo sync by hand: sudo emaint sync -a"
         );
         return Ok(ExitCode::from(EX_NOPERM));

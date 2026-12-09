@@ -1,7 +1,7 @@
 //! `tray`: StatusNotifierItem applet.
 //!
 //! The tray never changes the system. It reads `state.json`, runs
-//! `gentoo-update check` as the user on a timer, and opens a terminal for
+//! `portup check` as the user on a timer, and opens a terminal for
 //! everything interactive. The state file is polled every couple of seconds
 //! (a cheap `stat`), so results written by the CLI show up right away.
 
@@ -72,7 +72,7 @@ pub fn appearance(st: Option<&State>, failure: Option<&str>, checking: bool) -> 
             } else {
                 "update-none"
             },
-            title: "Gentoo updates".into(),
+            title: "portup".into(),
             description: lines.join("<br/>"),
         };
     };
@@ -223,7 +223,7 @@ fn open_config() {
 
 fn show_notice(n: &Notice) {
     let _ = notify_rust::Notification::new()
-        .appname("gentoo-update")
+        .appname("portup")
         .summary(&n.summary)
         .body(&n.body)
         .icon(n.icon)
@@ -234,7 +234,7 @@ fn show_notice(n: &Notice) {
 fn show_update_notice(n: Notice, exe: String) {
     std::thread::spawn(move || {
         let shown = notify_rust::Notification::new()
-            .appname("gentoo-update")
+            .appname("portup")
             .summary(&n.summary)
             .body(&n.body)
             .icon(n.icon)
@@ -272,7 +272,7 @@ impl ksni::Tray for UpdateTray {
     }
 
     fn title(&self) -> String {
-        "Gentoo updates".into()
+        "portup".into()
     }
 
     fn category(&self) -> ksni::Category {
@@ -372,7 +372,7 @@ fn single_instance() -> Result<Option<std::fs::File>> {
         .map(PathBuf::from)
         .unwrap_or_else(paths::state_dir);
     std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
-    let path = dir.join("gentoo-update-tray.lock");
+    let path = dir.join("portup-tray.lock");
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -388,7 +388,7 @@ fn single_instance() -> Result<Option<std::fs::File>> {
 
 pub fn run() -> Result<()> {
     let Some(_lock) = single_instance()? else {
-        eprintln!("gentoo-update: the tray is already running");
+        eprintln!("portup: the tray is already running");
         return Ok(());
     };
     let exe: PathBuf = std::env::current_exe()
