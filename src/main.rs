@@ -6,10 +6,13 @@ mod notify;
 mod paths;
 mod report;
 mod runner;
+mod services;
 mod state;
+mod system;
 mod terminal;
 mod tray;
 mod ui;
+mod update;
 
 use std::process::ExitCode;
 
@@ -61,6 +64,10 @@ enum Command {
     Status,
     /// Tray applet.
     Tray,
+    /// Print processes that map deleted files, as JSON (used by `update`,
+    /// through sudo, to see system processes).
+    #[command(hide = true)]
+    ScanDeleted,
 }
 
 fn main() -> ExitCode {
@@ -92,6 +99,14 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Tray => tray::run().map(|()| ExitCode::SUCCESS),
+        Command::Update { dry_run } => cmd_update(&runner, *dry_run),
+        Command::ScanDeleted => {
+            let scan = services::scan(std::path::Path::new("/proc"));
+            let json = serde_json::to_string(&scan)
+                .map_err(|e| error::Error::Other(format!("cannot encode scan: {e}")))?;
+            println!("{json}");
+            Ok(ExitCode::SUCCESS)
+        }
         other => Err(error::Error::Other(format!(
             "{other:?} is not implemented yet"
         ))),
@@ -121,5 +136,49 @@ fn cmd_check(r: &dyn CommandRunner, quiet: bool) -> Result<ExitCode> {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    })
+}
+
+fn self_exe() -> Result<String> {
+    std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .map_err(|e| error::Error::Other(format!("cannot find own executable: {e}")))
+}
+
+fn cmd_update(r: &dyn CommandRunner, dry_run: bool) -> Result<ExitCode> {
+    if system::effective_uid() == Some(0) {
+        return Err(error::Error::Other(
+            "run `update` as your normal user: privileged steps use sudo and are shown before they run"
+                .into(),
+        ));
+    }
+    let cfg = load_config()?;
+    let ctx = update::Ctx {
+        r,
+        cfg: &cfg,
+        prompt: &update::TerminalPrompt,
+        paths: system::SysPaths::default(),
+        dry_run,
+        exe: self_exe()?,
+        state_path: paths::state_file(),
+    };
+    let out = update::run(&ctx)?;
+    if !dry_run && !out.stopped_early {
+        ui::heading("Refreshing the update status");
+        let path = paths::state_file();
+        let previous = State::load(&path).ok().flatten();
+        let st = check::run(r, &cfg, previous.as_ref());
+        st.save(&path)?;
+        let left = st.pending_total();
+        ui::info(&if left == 0 {
+            "Everything is up to date.".to_string()
+        } else {
+            format!("{left} update(s) still pending (see `gentoo-update list`).")
+        });
+    }
+    Ok(if out.stopped_early {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
     })
 }

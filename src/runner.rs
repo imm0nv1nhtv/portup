@@ -56,6 +56,17 @@ impl Cmd {
         }
     }
 
+    /// Prefix with `sudo -n`: fail instead of prompting for a password.
+    pub fn sudo_noninteractive(self) -> Self {
+        let mut args = vec!["-n".to_string(), self.program];
+        args.extend(self.args);
+        Cmd {
+            program: "sudo".into(),
+            args,
+            env: self.env,
+        }
+    }
+
     /// The command as a user would type it (environment not included).
     pub fn display(&self) -> String {
         let mut s = self.program.clone();
