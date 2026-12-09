@@ -4,6 +4,7 @@ use std::fmt::Write;
 
 use crate::emerge::ChangeKind;
 use crate::state::{State, format_time};
+use crate::ui;
 
 /// Full list of pending work, used by `check` and `list`.
 pub fn pending(st: &State) -> String {
@@ -28,36 +29,8 @@ pub fn pending(st: &State) -> String {
         "\nPortage: {} upgrade(s), {} new, {} rebuild(s), {} downgrade(s)",
         c.upgrades, c.new, c.rebuilds, c.downgrades
     );
-    for kind in [
-        ChangeKind::Upgrade,
-        ChangeKind::New,
-        ChangeKind::Rebuild,
-        ChangeKind::Downgrade,
-    ] {
-        for p in st.portage.iter().filter(|p| p.kind == kind) {
-            let tag = match kind {
-                ChangeKind::Upgrade => "U",
-                ChangeKind::New => "N",
-                ChangeKind::Rebuild => "R",
-                ChangeKind::Downgrade => "D",
-            };
-            let mut line = format!("  [{tag}] {}", p.package);
-            if let Some(slot) = &p.slot {
-                let _ = write!(line, ":{slot}");
-            }
-            match &p.old_version {
-                Some(old) if old != &p.new_version => {
-                    let _ = write!(line, "  {old} -> {}", p.new_version);
-                }
-                _ => {
-                    let _ = write!(line, "  {}", p.new_version);
-                }
-            }
-            if p.is_bin || p.from_binpkg {
-                line.push_str("  (binary)");
-            }
-            let _ = writeln!(s, "{line}");
-        }
+    for line in portage_lines(st) {
+        let _ = writeln!(s, "{line}");
     }
 
     if !st.attention.is_empty() {
@@ -69,12 +42,8 @@ pub fn pending(st: &State) -> String {
 
     if !st.flatpak.is_empty() {
         let _ = writeln!(s, "\nFlatpak: {} update(s)", st.flatpak.len());
-        for f in &st.flatpak {
-            let _ = writeln!(
-                s,
-                "  {} {} ({}, {})",
-                f.application, f.version, f.branch, f.installation
-            );
+        for line in flatpak_lines(st) {
+            let _ = writeln!(s, "{line}");
         }
     }
 
@@ -115,6 +84,56 @@ pub fn pending(st: &State) -> String {
         s.push_str("\nThe system is up to date.\n");
     }
     s
+}
+
+/// One line per pending Portage change, grouped by kind, with the changed
+/// part of the version highlighted.
+pub fn portage_lines(st: &State) -> Vec<String> {
+    let mut out = Vec::new();
+    for kind in [
+        ChangeKind::Upgrade,
+        ChangeKind::New,
+        ChangeKind::Rebuild,
+        ChangeKind::Downgrade,
+    ] {
+        for p in st.portage.iter().filter(|p| p.kind == kind) {
+            let tag = match kind {
+                ChangeKind::Upgrade => "U",
+                ChangeKind::New => "N",
+                ChangeKind::Rebuild => "R",
+                ChangeKind::Downgrade => "D",
+            };
+            let mut line = format!("  [{tag}] {}", p.package);
+            if let Some(slot) = &p.slot {
+                let _ = write!(line, ":{slot}");
+            }
+            match &p.old_version {
+                Some(old) if old != &p.new_version => {
+                    let _ = write!(line, "  {}", ui::version_change(old, &p.new_version));
+                }
+                _ => {
+                    let _ = write!(line, "  {}", p.new_version);
+                }
+            }
+            if p.is_bin || p.from_binpkg {
+                line.push_str("  (binary)");
+            }
+            out.push(line);
+        }
+    }
+    out
+}
+
+pub fn flatpak_lines(st: &State) -> Vec<String> {
+    st.flatpak
+        .iter()
+        .map(|f| {
+            format!(
+                "  {} {} ({}, {})",
+                f.application, f.version, f.branch, f.installation
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]

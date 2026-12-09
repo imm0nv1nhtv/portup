@@ -4,26 +4,33 @@ An update notifier and helper for Gentoo Linux. It puts a tray icon in your
 panel (built for KDE Plasma 6 on Wayland, and works with any
 StatusNotifierItem host) that shows when Portage or Flatpak updates, Gentoo
 news or security advisories (GLSAs) are waiting. One click opens a terminal
-that walks through a full update step by step: news first, then `@world`,
-then the clean-up chores the Handbook recommends afterwards.
+that walks through a full update: the pending list and one question, news,
+`@world` and Flatpak, then the clean-up chores the Handbook recommends,
+each of which asks only when there is something to do.
 
 The program never asks for, stores or handles a password. Commands that need
-root run through `sudo` in your terminal, and each one is printed before it
-runs. The only thing that runs unattended as root is an optional systemd
+root run through `sudo` (or `sudo-rs`, `doas`, `run0`) in your terminal, and
+each one is printed before it runs. The only thing that runs unattended as root is an optional systemd
 timer that syncs the repositories, and it never installs anything.
 
 ## Features
 
 | Command | What it does |
 |---|---|
+| `portup` | Same as `portup update`. |
+| `portup update [--dry-run] [--live]` | The interactive full update (see [The update steps](#the-update-steps)). `--live` also rebuilds live (`-9999`) packages with `@live-rebuild`. |
 | `portup check` | Lists pending updates without changing anything: Portage upgrades, new dependencies, rebuilds and downgrades (from `emerge -puDN --with-bdeps=y @world`), Flatpak updates (system and user), unread news, GLSAs affecting the system, and `._cfg*` files waiting for `dispatch-conf`. Blockers, masked packages, required USE/keyword/license changes and circular dependencies show up as "needs attention" instead of failing the check. The result is saved to `$XDG_STATE_HOME/portup/state.json`. |
-| `portup list` | Shows the result of the last check (in a pager on a terminal). |
-| `portup update [--dry-run]` | The interactive full update (see [The update steps](#the-update-steps)). |
-| `portup clean [--dry-run]` | `eclean-dist --deep` and `eclean-pkg --deep`, each previewed with `--pretend` first, then `flatpak uninstall --unused`; prints sizes before and after. |
+| `portup list` | Shows the result of the last check (in a pager on a terminal), with the changed part of each version highlighted. Exits with 7 when nothing is pending. |
+| `portup news [N]` | Lists the latest N news items (default `news_count`, 5; unread ones are always listed and tagged `[NEW]`). Pick items to read by number (`1 3`, or `0` for all); `eselect news read` shows them and marks them as read. |
+| `portup clean [--dry-run]` | `eclean-dist --deep` and `eclean-pkg --deep`, previewed with `--pretend` first and confirmed with one question, then `flatpak uninstall --unused`; prints sizes before and after. |
+| `portup services` | Finds services still running code from replaced libraries and offers to restart them, picked by number. |
 | `portup status` | One screen with the last check, the age of the Portage tree, the sync timer, the last `@world` update, and whether a reboot is needed. |
-| `portup news` | Unread news in a pager (`eselect news read new`, which marks the items as read). |
+| `portup config show\|edit\|gen [--force]` | Prints the config, opens it in `$VISUAL`/`$EDITOR` (then nano, vim, vi), or writes the commented default file. |
 | `portup sync` | `emaint sync -a`. Root only, used by the systemd timer. As a normal user it explains this and exits with code 77. |
-| `portup tray` | The tray applet. |
+| `portup tray [--enable]` | The tray applet. `--enable` starts it at every login (`systemctl --user enable --now portup-tray.service`). |
+| `portup completions <shell>` | Prints a completion script for bash, zsh, fish, elvish or PowerShell. The ebuild installs bash, zsh and fish completions and a man page. |
+
+`-D`/`--debug` (any command) prints every external command before it runs.
 
 `--dry-run` changes nothing. Read-only queries (`emerge --pretend`,
 `eclean --pretend`, `eselect news count`...) still run so the preview is
@@ -60,8 +67,20 @@ drawing ever failed, the tray would fall back to Breeze icons (`update-none`,
 `dialog-error`).
 
 The tooltip lists counts by type and the time of the last check. A left
-click opens the update in a terminal. The menu has *Update now*, *Check now*,
-*Show pending list*, *Read news*, *Clean caches*, *Open config* and *Quit*.
+click opens the update in a terminal. The menu shows:
+
+- the number of pending updates (click to update) and submenus listing
+  them: *Portage*, *Flatpak*, and *All* when there are both. Clicking a
+  package opens its homepage (the ebuild's `HOMEPAGE`, or the Flathub page).
+  `tray_updates_per_page` splits long lists into pages;
+- the time since the last check and until the next one;
+- *Update now*, *Check now*, *Show pending list*, *Read news*,
+  *Clean caches*, *Open config* and *Quit*.
+
+With `tray_hide_when_up_to_date = true`, the tray reports itself as
+"passive" while nothing needs attention. Set the entry to *Shown when
+relevant* in Plasma's System Tray Settings and the icon disappears until
+updates, news or advisories arrive.
 
 The tray re-runs `check` as your user every `check_interval_minutes`, which
 needs no root, and polls the state file every two seconds, so anything the
@@ -70,7 +89,9 @@ sends a desktop notification when:
 
 - pending updates go from none to some. The same set of updates is never
   announced twice, even across restarts; this is recorded in
-  `$XDG_STATE_HOME/portup/notified.json`;
+  `$XDG_STATE_HOME/portup/notified.json`. A newer update notification
+  replaces the previous one, and clicking it (or *Update now*) opens the
+  update;
 - the number of unread news items grows;
 - a GLSA that was not reported before affects the system.
 
@@ -80,7 +101,9 @@ Only one tray runs per session: a second instance exits straight away.
 
 - Gentoo with systemd, Portage, `app-portage/gentoolkit` (`glsa-check`,
   `eclean-dist`, `eclean-pkg`).
-- `sudo`, with your user allowed to use it (e.g. in `wheel`).
+- One of `sudo`, `sudo-rs`, `doas` or `run0` that lets your user run
+  commands as root. The first one installed is used, in that order, unless
+  `privilege_command` names one.
 - Optional: `sys-apps/flatpak`. Without it, the Flatpak parts are skipped.
 - A terminal for the tray: Konsole by default, otherwise `$TERMINAL`, then
   `xdg-terminal-exec`.
@@ -162,35 +185,53 @@ Choose one of these two:
   ```sh
   # by hand only: install -Dm644 systemd/portup-tray.service -t ~/.config/systemd/user/
   systemctl --user daemon-reload
-  systemctl --user enable --now portup-tray.service
+  portup tray --enable        # = systemctl --user enable --now portup-tray.service
   ```
 
 If both are active, the second tray notices the first and exits.
 
 ## The update steps
 
-`portup update` asks before each step; answering *no* skips it.
-Every command is printed before it runs.
+`portup update` (or plain `portup`) asks one question before changing
+anything, and after that asks only when a step has something to act on.
+Commands that ask by themselves (`emerge --ask`, `flatpak`) are left to do
+so. Every command is printed before it runs.
 
-| # | Step | Command(s) | Handbook / wiki |
-|---|---|---|---|
-| 1 | **News.** Unread items are shown in a pager before anything else, because they often describe manual steps for this very update. You confirm you have read them before the update continues. | `eselect news read new` | [Installation: Reading news items](https://wiki.gentoo.org/wiki/Handbook:AMD64/Installation/Base#Reading_news_items) |
-| 2 | **@world.** EMERGE_DEFAULT_OPTS from make.conf applies; `--quiet` is never added. If emerge fails, you choose whether to go on. | `sudo emerge -avuDN --with-bdeps=y @world` (+ `extra_emerge_args`) | [Updating the system](https://wiki.gentoo.org/wiki/Handbook:AMD64/Working/Portage#Updating_the_system); problems: [When Portage is complaining](https://wiki.gentoo.org/wiki/Handbook:AMD64/Working/Portage#When_Portage_is_complaining) |
-| 3 | **Preserved libraries.** Runs only if Portage's preserved-libs registry lists something. The registry is root-only, so it is read with `sudo -n cat`. | `sudo emerge @preserved-rebuild` | [Preserved-rebuild](https://wiki.gentoo.org/wiki/Preserved-rebuild) |
-| 4 | **Kernel modules.** Runs only if a kernel package, or a package that builds kernel modules (one inheriting `linux-mod*`), changed. | `sudo emerge @module-rebuild` | [Distribution kernels: Post-install/upgrade tasks](https://wiki.gentoo.org/wiki/Handbook:AMD64/Installation/Kernel#Post-install/upgrade_tasks) |
-| 5 | **Remove unneeded packages.** Lists them first (`emerge --pretend --depclean` as your user). Skipped if step 2 did not complete. With `depclean_always_ask = true` (the default), emerge asks again itself. | `sudo emerge --ask --depclean` | [Removing software](https://wiki.gentoo.org/wiki/Handbook:AMD64/Working/Portage#Removing_software) |
-| 6 | **Configuration files.** Looks for `._cfg????_*` files under CONFIG_PROTECT (minus CONFIG_PROTECT_MASK). Root-only directories are searched with `sudo -n find`. | `sudo dispatch-conf` | [Portage tools: dispatch-conf](https://wiki.gentoo.org/wiki/Handbook:AMD64/Portage/Tools#dispatch-conf) |
-| 7 | **Flatpak.** System and user installations; `flatpak` asks for confirmation itself. | `flatpak update`, `flatpak uninstall --unused` | [Flatpak](https://wiki.gentoo.org/wiki/Flatpak) |
-| 8 | **Kernel and boot loader.** If a newer kernel than the running one is installed, a reboot is recommended. If `/boot/grub/grub.cfg` exists but does not mention the new kernel, you are offered to regenerate it. | `sudo grub-mkconfig -o /boot/grub/grub.cfg` | [Distribution kernels: Upgrading and cleaning up](https://wiki.gentoo.org/wiki/Handbook:AMD64/Installation/Kernel#Upgrading_and_cleaning_up), [Bootloader](https://wiki.gentoo.org/wiki/Handbook:AMD64/Installation/Bootloader) |
-| 9 | **Programs using replaced libraries.** Scans `/proc/*/maps` for mapped files marked `(deleted)`, maps each process to its systemd unit through its cgroup, and suggests `systemctl restart` commands, applications to restart, or a reboot (for PID 1, D-Bus, logind, the display manager or the Plasma session). Other users' processes are scanned by running `sudo -n portup scan-deleted`. | suggestions only | none in the Handbook |
+| # | Step | Asks | Command(s) | Handbook / wiki |
+|---|---|---|---|---|
+| 1 | **Pending updates.** A fresh check (as in `portup check`) lists the Portage and Flatpak updates, with the changed part of each version highlighted, and any "needs attention" problems. With nothing to update, steps 2–3 are skipped. | *Proceed with update? [Y/n]* (no: stop, exit code 4) | `emerge -puDN --with-bdeps=y @world`, `flatpak remote-ls --updates` | |
+| 2 | **News.** Only when there is unread news: the latest items are listed, unread ones tagged `[NEW]`, because they often describe manual steps for this very update. | Which items to read (Enter: none) | `eselect news read <n>` | [Installation: Reading news items](https://wiki.gentoo.org/wiki/Handbook:AMD64/Installation/Base#Reading_news_items) |
+| 3a | **@world.** EMERGE_DEFAULT_OPTS from make.conf applies; `--quiet` is never added. If emerge fails, the update stops (exit code 5). | emerge itself (`--ask`) | `sudo emerge -avuDN --with-bdeps=y @world` (+ `@live-rebuild` with `--live`, + `extra_emerge_args`) | [Updating the system](https://wiki.gentoo.org/wiki/Handbook:AMD64/Working/Portage#Updating_the_system); problems: [When Portage is complaining](https://wiki.gentoo.org/wiki/Handbook:AMD64/Working/Portage#When_Portage_is_complaining) |
+| 3b | **Preserved libraries.** Right after @world, when Portage's preserved-libs registry lists something (or cannot be read). | no | `sudo emerge @preserved-rebuild` | [Preserved-rebuild](https://wiki.gentoo.org/wiki/Preserved-rebuild) |
+| 3c | **Kernel modules.** When a kernel package, or a package that builds kernel modules (one inheriting `linux-mod*`), changed. | no | `sudo emerge @module-rebuild` | [Distribution kernels: Post-install/upgrade tasks](https://wiki.gentoo.org/wiki/Handbook:AMD64/Installation/Kernel#Post-install/upgrade_tasks) |
+| 3d | **Flatpak**, when it has updates. | flatpak itself | `flatpak update` | [Flatpak](https://wiki.gentoo.org/wiki/Flatpak) |
+| 4 | **Unneeded packages**, listed with `emerge --pretend --depclean` as your user. Skipped when the Portage check failed. With `depclean_always_ask = true` (the default), emerge asks again. | *[y/N]*, when there are some | `sudo emerge --ask --depclean` | [Removing software](https://wiki.gentoo.org/wiki/Handbook:AMD64/Working/Portage#Removing_software) |
+| 5 | **Unused Flatpak runtimes.** | flatpak itself, when there are some | `flatpak uninstall --unused` | |
+| 6 | **Old source archives and binary packages**, listed with `--pretend` (`hide_cache_list` shows only the totals). | *[Y/n]*, when there are some | `sudo eclean-dist --deep`, `sudo eclean-pkg --deep` | [Eclean](https://wiki.gentoo.org/wiki/Eclean) |
+| 7 | **Configuration files**: `._cfg????_*` files under CONFIG_PROTECT (minus CONFIG_PROTECT_MASK). | *[Y/n]*, when there are some | `sudo dispatch-conf` | [Portage tools: dispatch-conf](https://wiki.gentoo.org/wiki/Handbook:AMD64/Portage/Tools#dispatch-conf) |
+| 8 | **Kernel and reboot.** If `/boot/grub/grub.cfg` exists but has no entry for the newest installed kernel, it is regenerated. If that kernel is not the running one, a reboot is offered (5-second countdown, Ctrl-C cancels). Skipped in containers. | *Reboot now? [y/N]*, when needed | `sudo grub-mkconfig -o /boot/grub/grub.cfg`, `systemctl reboot` | [Distribution kernels: Upgrading and cleaning up](https://wiki.gentoo.org/wiki/Handbook:AMD64/Installation/Kernel#Upgrading_and_cleaning_up), [Bootloader](https://wiki.gentoo.org/wiki/Handbook:AMD64/Installation/Bootloader) |
+| 9 | **Services using replaced libraries**, after a Portage update. Scans `/proc/*/maps` for mapped files marked `(deleted)` and maps each process to its systemd unit through its cgroup. System and user services are listed by number; applications are named so you can restart them; PID 1, D-Bus, logind, the display manager or the Plasma session make a reboot recommended instead. | Which services to restart (Enter: none) | `sudo systemctl restart <unit>`, `systemctl --user restart <unit>` | |
 
-At the end you get a summary (reboot needed or not), and the state is
-refreshed so the tray updates.
+At the end the state is refreshed so the tray updates. Only one update runs
+at a time: a second one warns and asks *Proceed anyway? [y/N]* (no: exit
+code 17).
 
-When a root-only *read* is needed (steps 3, 6, 8 and 9), the program first
-runs `sudo -v` in your terminal, so any password prompt comes from sudo
-itself and is visible. It then runs the read with `sudo -n`, which never
-prompts.
+Root-only *reads* (the preserved-libs registry, protected configuration
+directories, a root-only grub.cfg, other users' processes via
+`portup scan-deleted`) run through the privilege tool with its password
+prompt in your terminal; only their output is captured.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | Error (the message says which) |
+| 4 | You answered no to *Proceed with update?* |
+| 5 | emerge failed during the update |
+| 7 | `list`: nothing pending |
+| 17 | Another update was running and you chose not to go on |
+| 77 | `sync` run by a normal user |
 
 ## Configuration
 
@@ -201,6 +242,12 @@ run. All keys are optional:
 ```toml
 check_interval_minutes = 60     # tray re-check interval (minimum 5)
 icon_style = "color"            # "color", "light" or "dark"
+tray_hide_when_up_to_date = false
+tray_updates_per_page = 0       # 0: all pending updates on one page
+# privilege_command = "doas"    # "sudo", "sudo-rs", "doas" or "run0"; unset: first installed
+news_count = 5                  # recent news items listed (unread ones always)
+color = true                    # NO_COLOR also turns colours off
+hide_cache_list = false
 terminal = "konsole"            # then $TERMINAL, then xdg-terminal-exec
 # terminal_args = ["-e"]        # override how the terminal is told to run a command
 include_flatpak = true
@@ -224,6 +271,7 @@ go unnoticed.
 | `$XDG_STATE_HOME/portup/state.json` | CLI | Result of the last check, time of the last `@world` update |
 | `$XDG_STATE_HOME/portup/notified.json` | tray | What has already been notified |
 | `$XDG_RUNTIME_DIR/portup-tray.lock` | tray | Single-instance lock |
+| `$XDG_RUNTIME_DIR/portup-update.lock` | `update` | One update at a time |
 
 ## Development
 
@@ -246,8 +294,9 @@ affected GLSAs...). The emerge output parser lives in `src/emerge.rs`.
 
 The user experience is modelled on
 [Arch-Update](https://github.com/Antiz96/arch-update) by Robin Candau: a tray
-icon for pending updates, news shown before updating, and post-update
-checks. portup is an independent project written from scratch for
+icon for pending updates with the list in its menu, one question before
+updating, news shown first, and post-update steps that ask only when they
+have something to do. portup is an independent project written from scratch for
 Gentoo's tools. It shares no code, text or icons with Arch-Update and is not
 affiliated with it.
 

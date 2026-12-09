@@ -39,3 +39,12 @@ pub fn state_file() -> PathBuf {
 pub fn notified_file() -> PathBuf {
     state_dir().join("notified.json")
 }
+
+/// `$XDG_RUNTIME_DIR` (cleared at logout), for locks; the state directory
+/// when it is not set.
+pub fn runtime_dir() -> PathBuf {
+    env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(state_dir)
+}

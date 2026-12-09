@@ -6,8 +6,69 @@
 
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::error::{Error, Result};
+
+/// `--debug`: print every external command before it runs.
+pub static DEBUG: AtomicBool = AtomicBool::new(false);
+
+/// The program used to run privileged steps. All of them ask for the
+/// password themselves, in the terminal (or, for run0, through polkit).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Elevate {
+    #[default]
+    Sudo,
+    SudoRs,
+    Doas,
+    Run0,
+}
+
+impl Elevate {
+    /// Order of preference when the config does not name one.
+    pub const ALL: [Elevate; 4] = [Elevate::Sudo, Elevate::SudoRs, Elevate::Doas, Elevate::Run0];
+
+    pub fn program(self) -> &'static str {
+        match self {
+            Elevate::Sudo => "sudo",
+            Elevate::SudoRs => "sudo-rs",
+            Elevate::Doas => "doas",
+            Elevate::Run0 => "run0",
+        }
+    }
+
+    /// The configured tool, or the first one installed. The error explains
+    /// what is missing.
+    pub fn detect(
+        configured: Option<&str>,
+        path_var: Option<&str>,
+    ) -> std::result::Result<Elevate, String> {
+        let found = |e: &Elevate| crate::terminal::find_in_path(e.program(), path_var);
+        match configured.map(str::trim).filter(|c| !c.is_empty()) {
+            Some(name) => {
+                let e = Elevate::ALL
+                    .into_iter()
+                    .find(|e| e.program() == name)
+                    .ok_or_else(|| {
+                        format!(
+                            "privilege_command = {name:?} is not supported; use \"sudo\", \"sudo-rs\", \"doas\" or \"run0\""
+                        )
+                    })?;
+                if found(&e) {
+                    Ok(e)
+                } else {
+                    Err(format!(
+                        "{name} (privilege_command in the config) is not installed"
+                    ))
+                }
+            }
+            None => Elevate::ALL.into_iter().find(found).ok_or_else(|| {
+                "a privilege tool is needed for this step: install sudo, sudo-rs, doas or run0"
+                    .to_string()
+            }),
+        }
+    }
+}
 
 /// A command line: program, arguments and extra environment variables.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,23 +106,12 @@ impl Cmd {
         self
     }
 
-    /// Prefix the command with `sudo`.
-    pub fn sudo(self) -> Self {
+    /// Prefix the command with a privilege tool (`sudo`, `doas`...).
+    pub fn elevate(self, e: Elevate) -> Self {
         let mut args = vec![self.program];
         args.extend(self.args);
         Cmd {
-            program: "sudo".into(),
-            args,
-            env: self.env,
-        }
-    }
-
-    /// Prefix with `sudo -n`: fail instead of prompting for a password.
-    pub fn sudo_noninteractive(self) -> Self {
-        let mut args = vec!["-n".to_string(), self.program];
-        args.extend(self.args);
-        Cmd {
-            program: "sudo".into(),
+            program: e.program().into(),
             args,
             env: self.env,
         }
@@ -126,6 +176,11 @@ pub trait CommandRunner {
     /// code (`None` when killed by a signal).
     fn interactive(&self, cmd: &Cmd) -> Result<Option<i32>>;
 
+    /// Run a command with the terminal as stdin and stderr but capture its
+    /// stdout. Used for root-only reads: the password prompt of sudo or
+    /// doas stays visible, the result comes back to us.
+    fn output_tty(&self, cmd: &Cmd) -> Result<Output>;
+
     /// Run a command attached to the terminal, feeding `input` to its stdin
     /// (used to page text through `less`).
     fn with_stdin(&self, cmd: &Cmd, input: &str) -> Result<Option<i32>>;
@@ -139,6 +194,9 @@ pub trait CommandRunner {
 pub struct SystemRunner;
 
 fn build(cmd: &Cmd) -> Command {
+    if DEBUG.load(Ordering::Relaxed) {
+        eprintln!("\x1b[2m+ {}\x1b[0m", cmd.display());
+    }
     let mut c = Command::new(&cmd.program);
     c.args(&cmd.args);
     for (k, v) in &cmd.env {
@@ -164,6 +222,19 @@ impl CommandRunner for SystemRunner {
             code: out.status.code(),
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        })
+    }
+
+    fn output_tty(&self, cmd: &Cmd) -> Result<Output> {
+        let out = build(cmd)
+            .stdin(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .output()
+            .map_err(|e| spawn_err(cmd, e))?;
+        Ok(Output {
+            code: out.status.code(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::new(),
         })
     }
 
@@ -288,6 +359,10 @@ pub mod fake {
             }
         }
 
+        fn output_tty(&self, cmd: &Cmd) -> Result<Output> {
+            self.output(cmd)
+        }
+
         fn interactive(&self, cmd: &Cmd) -> Result<Option<i32>> {
             let key = cmd.display();
             self.calls.borrow_mut().push(key.clone());
@@ -317,9 +392,28 @@ mod tests {
     }
 
     #[test]
-    fn sudo_prefixes() {
-        let c = Cmd::new("emerge").arg("@world").sudo();
-        assert_eq!(c.display(), "sudo emerge @world");
+    fn elevate_prefixes() {
+        let c = Cmd::new("emerge").arg("@world");
+        assert_eq!(
+            c.clone().elevate(Elevate::Sudo).display(),
+            "sudo emerge @world"
+        );
+        assert_eq!(c.elevate(Elevate::Doas).display(), "doas emerge @world");
+    }
+
+    #[test]
+    fn detect_privilege_tool() -> std::io::Result<()> {
+        let d = tempfile::tempdir()?;
+        for p in ["doas", "run0"] {
+            std::fs::write(d.path().join(p), "")?;
+        }
+        let path = d.path().to_str();
+        // No sudo installed: doas comes next in the order.
+        assert_eq!(Elevate::detect(None, path), Ok(Elevate::Doas));
+        assert_eq!(Elevate::detect(Some("run0"), path), Ok(Elevate::Run0));
+        assert!(Elevate::detect(Some("sudo"), path).is_err());
+        assert!(Elevate::detect(Some("su"), path).is_err());
+        Ok(())
     }
 
     #[test]

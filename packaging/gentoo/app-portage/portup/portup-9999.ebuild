@@ -6,7 +6,7 @@ EAPI=8
 # Needs Rust >= 1.89 (edition 2024, File::try_lock); the cargo eclass
 # already requires a newer one, so RUST_MIN_VER is not set.
 
-inherit cargo desktop git-r3 systemd xdg
+inherit cargo desktop git-r3 shell-completion systemd xdg
 
 DESCRIPTION="Update notifier and helper for Gentoo: Portage, Flatpak, news and GLSAs"
 HOMEPAGE="https://github.com/imm0nv1nhtv/portup"
@@ -42,6 +42,17 @@ src_unpack() {
 src_install() {
 	cargo_src_install
 
+	# Man page and shell completions, written by the program itself.
+	local bin=$(cargo_target_dir)/${PN}
+	"${bin}" man > "${T}/${PN}.1" || die
+	doman "${T}/${PN}.1"
+	"${bin}" completions bash > "${T}/${PN}" || die
+	dobashcomp "${T}/${PN}"
+	"${bin}" completions zsh > "${T}/_${PN}" || die
+	dozshcomp "${T}/_${PN}"
+	"${bin}" completions fish > "${T}/${PN}.fish" || die
+	dofishcomp "${T}/${PN}.fish"
+
 	systemd_dounit systemd/${PN}-sync.service systemd/${PN}-sync.timer
 	systemd_douserunit systemd/${PN}-tray.service
 
@@ -61,7 +72,7 @@ pkg_postinst() {
 	elog "The tray starts at login through /etc/xdg/autostart. To use the"
 	elog "systemd user unit instead (one of the two is enough; a second"
 	elog "instance exits on its own):"
-	elog "  systemctl --user enable --now ${PN}-tray.service"
+	elog "  ${PN} tray --enable"
 	if ! use flatpak; then
 		elog
 		elog "Built without USE=flatpak: Flatpak updates are skipped unless"

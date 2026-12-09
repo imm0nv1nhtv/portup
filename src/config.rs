@@ -16,6 +16,18 @@ pub struct Config {
     pub terminal_args: Option<Vec<String>>,
     /// Look of the Gentoo logo in the tray.
     pub icon_style: crate::icon::Style,
+    /// Hide the tray icon (SNI status "Passive") while nothing is pending.
+    pub tray_hide_when_up_to_date: bool,
+    /// Pending updates per tray submenu page; 0 shows them all on one page.
+    pub tray_updates_per_page: usize,
+    /// sudo, sudo-rs, doas or run0. `None`: the first one installed.
+    pub privilege_command: Option<String>,
+    /// How many recent news items `news` and `update` list.
+    pub news_count: usize,
+    /// Colours in terminal output (the NO_COLOR variable also turns them off).
+    pub color: bool,
+    /// Only say that old archives can be removed, without listing them.
+    pub hide_cache_list: bool,
     pub include_flatpak: bool,
     pub run_glsa: bool,
     pub depclean_always_ask: bool,
@@ -38,6 +50,12 @@ impl Default for Config {
             terminal: "konsole".into(),
             terminal_args: None,
             icon_style: crate::icon::Style::Color,
+            tray_hide_when_up_to_date: false,
+            tray_updates_per_page: 0,
+            privilege_command: None,
+            news_count: 5,
+            color: true,
+            hide_cache_list: false,
             include_flatpak: true,
             run_glsa: true,
             depclean_always_ask: true,
@@ -80,6 +98,30 @@ terminal = "konsole"
 #   "dark"  - flat dark logo, for light panels
 icon_style = "color"
 
+# Hide the tray icon while there is nothing to do, and show it again when
+# updates, news or advisories arrive. In Plasma this needs the entry's
+# visibility set to "Shown when relevant" (System Tray Settings > Entries).
+tray_hide_when_up_to_date = false
+
+# Pending updates listed per page in the tray menu (0 = all on one page).
+tray_updates_per_page = 0
+
+# Program used for the steps that need root: "sudo", "sudo-rs", "doas" or
+# "run0". Leave unset to use the first of these that is installed.
+# privilege_command = "doas"
+
+# Number of recent Gentoo news items listed by `portup news` and before an
+# update. Unread items are always listed.
+news_count = 5
+
+# Coloured terminal output. Setting the NO_COLOR environment variable also
+# turns colours off.
+color = true
+
+# During cleanup, only say how much space old source archives and binary
+# packages take instead of listing every file.
+hide_cache_list = false
+
 # Also look for (and apply) Flatpak updates, system and user installations.
 include_flatpak = true
 
@@ -87,8 +129,8 @@ include_flatpak = true
 # affect this system.
 run_glsa = true
 
-# Make `emerge --depclean` ask before removing anything. The list of
-# packages is always shown first either way.
+# Make `emerge --depclean` ask again before removing anything, after the
+# list of packages has been shown and you said yes.
 depclean_always_ask = true
 
 # Extra arguments appended to the emerge @world command, both for the check
@@ -153,7 +195,14 @@ mod tests {
             Some(crate::icon::Style::Dark)
         );
         assert_eq!(c.as_ref().map(|c| c.notify.updates), Some(true));
+        assert_eq!(c.as_ref().map(|c| c.news_count), Some(5));
         assert_eq!(c.map(|c| c.check_interval_minutes), Some(60));
+    }
+
+    #[test]
+    fn privilege_command_is_optional() {
+        let c = Config::parse("privilege_command = \"doas\"\n", Path::new("x")).ok();
+        assert_eq!(c.and_then(|c| c.privilege_command).as_deref(), Some("doas"));
     }
 
     #[test]

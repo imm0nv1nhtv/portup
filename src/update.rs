@@ -1,25 +1,44 @@
-//! `update`: the interactive full update.
+//! `update`: the full update, step by step, in the user's terminal.
 //!
-//! Each step says what it is about to do, shows the exact command, and asks
-//! before running it. Privileged commands go through `sudo` in the user's
-//! terminal; this program never sees or stores a password. With `--dry-run`
-//! nothing is changed: read-only queries still run (so the preview is
-//! accurate) and every other command is printed instead of executed.
+//! The flow follows Arch-Update's (see the README for the comparison):
+//!
+//! 1. Look for updates with a fresh check and list them, then ask once
+//!    whether to go on. Nothing to update skips straight to step 4.
+//! 2. Unread news: list it and offer to read items by number.
+//! 3. Update Portage (`emerge --ask` shows its plan and asks by itself),
+//!    then, without asking again, `@preserved-rebuild` and `@module-rebuild`
+//!    when Portage needs them; then Flatpak (`flatpak update` asks itself).
+//! 4. Housekeeping. Each step asks only when there is something to do:
+//!    unneeded packages, unused Flatpak runtimes, old source archives and
+//!    binary packages, configuration files to merge, a reboot for a new
+//!    kernel, and services still using replaced libraries.
+//!
+//! Privileged commands run through sudo (or doas, sudo-rs, run0) in the
+//! terminal, so the password prompt and the command are always visible;
+//! this program never sees or stores a password. With `--dry-run` nothing
+//! is changed: read-only queries still run so the preview is accurate, and
+//! every other command is printed instead of executed.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use crate::check;
+use crate::clean;
 use crate::config::Config;
 use crate::emerge::{self, ChangeKind};
 use crate::error::{Error, Result};
-use crate::runner::{Cmd, CommandRunner, Output};
+use crate::news;
+use crate::runner::{Cmd, CommandRunner, Elevate, Output};
 use crate::services;
 use crate::state::State;
 use crate::system::{self, SysPaths};
 use crate::ui;
 
 pub trait Prompt {
+    /// Yes/no question; an empty answer picks `default`.
     fn confirm(&self, question: &str, default: bool) -> bool;
+    /// Free-form answer (news and service selection).
+    fn line(&self, question: &str) -> String;
 }
 
 pub struct TerminalPrompt;
@@ -28,13 +47,18 @@ impl Prompt for TerminalPrompt {
     fn confirm(&self, question: &str, default: bool) -> bool {
         ui::confirm(question, default)
     }
+
+    fn line(&self, question: &str) -> String {
+        ui::read_line(question)
+    }
 }
 
-/// Answers questions from a list (tests).
+/// Answers questions from lists (tests).
 #[cfg(test)]
 #[derive(Default)]
 pub struct ScriptedPrompt {
     pub answers: std::cell::RefCell<std::collections::VecDeque<bool>>,
+    pub lines: std::cell::RefCell<std::collections::VecDeque<String>>,
     pub asked: std::cell::RefCell<Vec<String>>,
 }
 
@@ -43,8 +67,13 @@ impl ScriptedPrompt {
     pub fn new(answers: &[bool]) -> Self {
         ScriptedPrompt {
             answers: std::cell::RefCell::new(answers.iter().copied().collect()),
-            asked: std::cell::RefCell::new(Vec::new()),
+            ..Default::default()
         }
+    }
+
+    pub fn with_lines(self, lines: &[&str]) -> Self {
+        *self.lines.borrow_mut() = lines.iter().map(|s| s.to_string()).collect();
+        self
     }
 }
 
@@ -53,6 +82,11 @@ impl Prompt for ScriptedPrompt {
     fn confirm(&self, question: &str, default: bool) -> bool {
         self.asked.borrow_mut().push(question.to_string());
         self.answers.borrow_mut().pop_front().unwrap_or(default)
+    }
+
+    fn line(&self, question: &str) -> String {
+        self.asked.borrow_mut().push(question.to_string());
+        self.lines.borrow_mut().pop_front().unwrap_or_default()
     }
 }
 
@@ -64,8 +98,13 @@ pub struct Ctx<'a> {
     pub dry_run: bool,
     /// Our own executable, for the root-side process scan.
     pub exe: String,
-    /// Where the time of the last @world update is recorded.
+    /// The state file: refreshed by the check at the start, and where the
+    /// time of the last @world update is recorded.
     pub state_path: std::path::PathBuf,
+    /// sudo, doas...
+    pub elevate: Elevate,
+    /// `--live`: also rebuild live (-9999) packages with @live-rebuild.
+    pub live: bool,
 }
 
 impl Ctx<'_> {
@@ -81,10 +120,12 @@ impl Ctx<'_> {
 
     /// Run a read-only query and capture its output.
     pub fn probe(&self, cmd: &Cmd) -> Result<Output> {
-        if self.dry_run {
-            println!("    [read-only] {}", cmd.display());
-        }
         self.r.output(cmd)
+    }
+
+    /// `cmd` run as root.
+    pub fn root(&self, cmd: Cmd) -> Cmd {
+        cmd.elevate(self.elevate)
     }
 
     pub fn ask(&self, question: &str, default: bool) -> bool {
@@ -95,11 +136,20 @@ impl Ctx<'_> {
         self.prompt.confirm(question, default)
     }
 
-    /// Read-only query that needs root. `sudo -v` runs first, in the
-    /// terminal, so any password prompt is visible; then the query runs
-    /// with `sudo -n` and its output is captured. `None` in dry-run.
-    pub fn sudo_query(&self, cmd: Cmd) -> Result<Option<Output>> {
-        let full = cmd.sudo_noninteractive();
+    /// A free-form question; in dry-run the answer is empty.
+    pub fn line(&self, question: &str) -> String {
+        if self.dry_run {
+            println!("    [dry-run] would ask: {question}");
+            return String::new();
+        }
+        self.prompt.line(question)
+    }
+
+    /// Read-only query that needs root. The privilege tool asks for the
+    /// password in the terminal; only the query's stdout is captured.
+    /// `None` in dry-run.
+    pub fn root_query(&self, cmd: Cmd) -> Result<Option<Output>> {
+        let full = self.root(cmd);
         if self.dry_run {
             println!(
                 "    [dry-run] would run (read-only, as root): {}",
@@ -107,40 +157,87 @@ impl Ctx<'_> {
             );
             return Ok(None);
         }
-        let validate = Cmd::new("sudo").arg("-v");
-        if self.r.interactive(&validate)? != Some(0) {
-            return Err(Error::Other(format!(
-                "`{}` failed: cannot run `{}`",
-                validate.display(),
-                full.display()
-            )));
-        }
         ui::show_cmd(&full);
-        self.r.output(&full).map(Some)
+        self.r.output_tty(&full).map(Some)
+    }
+}
+
+/// Why an update stopped before the end. Exit codes follow Arch-Update's
+/// where the meaning is the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    /// The user answered no to "Proceed with update?".
+    Declined,
+    /// emerge failed.
+    Failed,
+    /// Another update is running and the user chose not to go on.
+    Locked,
+}
+
+impl Stop {
+    pub fn exit_code(self) -> u8 {
+        match self {
+            Stop::Declined => 4,
+            Stop::Failed => 5,
+            Stop::Locked => 17,
+        }
     }
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
-    pub stopped_early: bool,
+    pub stop: Option<Stop>,
+    /// The @world update ran and succeeded.
     pub world_ok: bool,
     pub reboot_reasons: Vec<String>,
-    pub notes: Vec<String>,
+    /// A reboot was started.
+    pub rebooting: bool,
 }
 
-const STEPS: usize = 9;
-
-fn step(n: usize, title: &str) {
-    ui::heading(&format!("[{n}/{STEPS}] {title}"));
+pub enum Lock {
+    /// We hold the lock until the file is dropped.
+    Held { _file: std::fs::File },
+    /// Another update holds it and the user chose to go on anyway.
+    Shared,
+    /// Another update holds it and the user chose to stop.
+    Declined,
 }
 
-pub fn world_cmd(cfg: &Config) -> Cmd {
+/// Only one update at a time; a second one warns and asks.
+pub fn lock(path: &Path, prompt: &dyn Prompt) -> Result<Lock> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(|e| Error::io(path, e))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Lock::Held { _file: file }),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            ui::warn("Another portup update is already running.");
+            if prompt.confirm("Proceed anyway?", false) {
+                Ok(Lock::Shared)
+            } else {
+                ui::error("The update has been aborted.");
+                Ok(Lock::Declined)
+            }
+        }
+        Err(std::fs::TryLockError::Error(e)) => Err(Error::io(path, e)),
+    }
+}
+
+pub fn world_cmd(cfg: &Config, live: bool) -> Cmd {
     // EMERGE_DEFAULT_OPTS from make.conf applies on its own; never add
-    // --quiet so the user sees the build output.
-    Cmd::new("emerge")
-        .args(["-avuDN", "--with-bdeps=y", "@world"])
-        .args(cfg.extra_emerge_args.iter().cloned())
-        .sudo()
+    // --quiet so the user sees the build output. --ask: emerge shows what
+    // it is going to do and asks, like pacman does for Arch-Update.
+    let mut cmd = Cmd::new("emerge").args(["-avuDN", "--with-bdeps=y", "@world"]);
+    if live {
+        cmd = cmd.arg("@live-rebuild");
+    }
+    cmd.args(cfg.extra_emerge_args.iter().cloned())
 }
 
 pub fn run(ctx: &Ctx) -> Result<Outcome> {
@@ -151,185 +248,171 @@ pub fn run(ctx: &Ctx) -> Result<Outcome> {
         );
     }
 
-    // a. News first: it often explains manual steps needed for this update.
-    step(1, "Gentoo news");
-    if !news_step(ctx)? {
-        out.stopped_early = true;
-        println!("Update stopped. Run it again once you have dealt with the news.");
-        return Ok(out);
+    // 1. What is pending, from a fresh check (also refreshes the tray).
+    ui::heading("Looking for updates (this can take a minute)");
+    let previous = State::load(&ctx.state_path).ok().flatten();
+    let st = check::run(ctx.r, ctx.cfg, previous.as_ref());
+    if !ctx.dry_run
+        && let Err(e) = st.save(&ctx.state_path)
+    {
+        ui::warn(&format!("could not save the check result: {e}"));
     }
+    let portage_failed = st.errors.iter().any(|e| e.starts_with("Portage:"));
+    for e in &st.errors {
+        ui::warn(e.lines().next().unwrap_or(e));
+    }
+    print_pending(&st, ctx.live);
+    let portage_pending =
+        !st.portage.is_empty() || !st.attention.is_empty() || portage_failed || ctx.live;
+    let pending = portage_pending || !st.flatpak.is_empty();
 
-    // b. @world
-    step(2, "Update @world");
-    let before = system::snapshot(&ctx.paths.vdb);
-    let mut changed: Vec<String> = Vec::new();
-    if ctx.dry_run {
-        // Use the pretend list as the set of packages that would change.
-        println!(
-            "    [read-only] {}",
-            check::world_pretend_cmd(ctx.cfg).display()
-        );
-        let plan = check::portage(ctx.r, ctx.cfg)?;
-        print_plan(&plan);
-        changed = plan
-            .packages
-            .iter()
-            .filter(|p| p.kind != ChangeKind::Rebuild)
-            .map(|p| p.package.clone())
-            .collect();
-        ctx.ask("Update all packages in @world now?", true);
-        ctx.exec(&world_cmd(ctx.cfg))?;
-        out.world_ok = true;
-    } else if ctx.ask("Update all packages in @world now?", true) {
-        let code = ctx.exec(&world_cmd(ctx.cfg))?;
-        if code == Some(0) {
-            out.world_ok = true;
-            record_world_update(&ctx.state_path);
-        } else {
-            ui::warn(&format!(
-                "`{}` exited with {}",
-                world_cmd(ctx.cfg).display(),
-                code.map_or("a signal".to_string(), |c| format!("code {c}"))
-            ));
-            if !ctx.ask("Continue with the remaining steps?", false) {
-                out.stopped_early = true;
+    if !pending {
+        ui::done("No update available.");
+        news_step(ctx, &st);
+    } else {
+        if !ctx.ask("Proceed with update?", true) {
+            ui::error("The update has been aborted.");
+            out.stop = Some(Stop::Declined);
+            return Ok(out);
+        }
+
+        // 2. News, which often describes manual steps for this very update.
+        news_step(ctx, &st);
+
+        // 3. Portage, then what Portage needs right after, then Flatpak.
+        let mut changed: Vec<String> = Vec::new();
+        let before = system::snapshot(&ctx.paths.vdb);
+        if portage_pending {
+            ui::heading("Updating packages");
+            let world = ctx.root(world_cmd(ctx.cfg, ctx.live));
+            let code = ctx.exec(&world)?;
+            if code != Some(0) {
+                ui::error(&format!(
+                    "`{}` exited with {}. The update has been aborted.",
+                    world.display(),
+                    code.map_or("a signal".to_string(), |c| format!("code {c}"))
+                ));
+                out.stop = Some(Stop::Failed);
                 return Ok(out);
             }
+            out.world_ok = true;
+            if ctx.dry_run {
+                // The pretend list stands in for what would change.
+                changed = st
+                    .portage
+                    .iter()
+                    .filter(|p| p.kind != ChangeKind::Rebuild)
+                    .map(|p| p.package.clone())
+                    .collect();
+            } else {
+                record_world_update(&ctx.state_path);
+                changed = system::changed(&before, &system::snapshot(&ctx.paths.vdb));
+                if !changed.is_empty() {
+                    ui::info(&format!("{} package(s) changed.", changed.len()));
+                }
+            }
+            preserved_step(ctx)?;
+            modules_step(ctx, &changed, &before)?;
         }
-        changed = system::changed(&before, &system::snapshot(&ctx.paths.vdb));
-        if !changed.is_empty() {
-            ui::info(&format!("{} package(s) changed.", changed.len()));
+        if !st.flatpak.is_empty() {
+            ui::heading("Updating Flatpak apps and runtimes");
+            if ctx.exec(&Cmd::new("flatpak").arg("update"))? != Some(0) {
+                ui::warn("`flatpak update` failed; the other steps go on.");
+            }
         }
-    } else {
-        ui::info("Skipped.");
+        if out.world_ok {
+            ui::done("The update has been applied.");
+        }
+        let kernel_changed = changed.iter().any(|c| system::is_kernel_package(c));
+        housekeeping(ctx, &mut out, portage_failed, kernel_changed)?;
+        return Ok(out);
     }
-    let kernel_changed = changed.iter().any(|c| system::is_kernel_package(c));
-
-    // c. Preserved libraries
-    step(3, "Preserved libraries");
-    preserved_step(ctx)?;
-
-    // d. Kernel modules
-    step(4, "Kernel modules");
-    let module_pkgs: Vec<&String> = changed
-        .iter()
-        .filter(|c| system::builds_modules(&ctx.paths.vdb, c, &before))
-        .collect();
-    if kernel_changed || !module_pkgs.is_empty() {
-        if kernel_changed {
-            ui::info("The kernel package changed.");
-        }
-        for m in &module_pkgs {
-            ui::info(&format!("Module package changed: {m}"));
-        }
-        if ctx.ask(
-            "Rebuild out-of-tree kernel modules (@module-rebuild)?",
-            true,
-        ) {
-            ctx.exec(&Cmd::new("emerge").arg("@module-rebuild").sudo())?;
-        }
-    } else {
-        ui::info("No kernel or module package changed; nothing to do.");
-    }
-
-    // e. depclean
-    step(5, "Remove packages that are no longer needed (depclean)");
-    if out.world_ok {
-        depclean_step(ctx)?;
-    } else {
-        ui::info("Skipped: depclean is only safe after a complete @world update.");
-    }
-
-    // f. Config files
-    step(6, "Configuration file updates");
-    config_step(ctx)?;
-
-    // g. Flatpak
-    step(7, "Flatpak");
-    let have_flatpak =
-        crate::terminal::find_in_path("flatpak", std::env::var("PATH").ok().as_deref());
-    if ctx.cfg.include_flatpak && !have_flatpak {
-        ui::info("Flatpak is not installed; nothing to do.");
-    } else if ctx.cfg.include_flatpak {
-        if ctx.ask("Update Flatpak apps and runtimes (system and user)?", true) {
-            ctx.exec(&Cmd::new("flatpak").arg("update"))?;
-            ctx.exec(&Cmd::new("flatpak").args(["uninstall", "--unused"]))?;
-        }
-    } else {
-        ui::info("Disabled in the config (include_flatpak = false).");
-    }
-
-    // h. Kernel / boot loader
-    step(8, "Kernel and boot loader");
-    kernel_step(ctx, kernel_changed, &mut out)?;
-
-    // i. Services
-    step(9, "Programs still using replaced libraries");
-    services_step(ctx, &mut out)?;
-
-    ui::heading("Summary");
-    if out.reboot_reasons.is_empty() {
-        ui::info("No reboot needed.");
-    } else {
-        println!("    \x1b[1mA reboot is recommended:\x1b[0m");
-        for r in &out.reboot_reasons {
-            ui::info(&format!("  - {r}"));
-        }
-    }
-    for n in &out.notes {
-        ui::info(n);
-    }
+    housekeeping(ctx, &mut out, portage_failed, false)?;
     Ok(out)
 }
 
-/// Returns false when the user wants to stop.
-fn news_step(ctx: &Ctx) -> Result<bool> {
-    let count_cmd = Cmd::new("eselect").args(["news", "count", "new"]);
-    let count: u32 = ctx
-        .probe(&count_cmd)?
-        .check(&count_cmd)?
-        .stdout
-        .trim()
-        .parse()
-        .unwrap_or(0);
-    if count == 0 {
-        ui::info("No unread news.");
-        return Ok(true);
+/// Offer unread news (the check already counted it).
+fn news_step(ctx: &Ctx, st: &State) {
+    if st.news.unread == 0 && !st.errors.iter().any(|e| e.starts_with("News:")) {
+        return;
     }
-    ui::info(&format!(
-        "{count} unread news item(s). Read them before updating."
-    ));
-    let read = Cmd::new("eselect").args(["news", "read", "new"]);
-    if ctx.dry_run {
-        println!(
-            "    [dry-run] would run: {} (in a pager; marks the items as read)",
-            read.display()
-        );
-    } else {
-        let text = ctx.r.output(&read)?.check(&read)?.stdout;
-        ui::page(ctx.r, &text)?;
+    if let Err(e) = news::step(ctx, news::Mode::BeforeUpdate, ctx.cfg.news_count) {
+        ui::warn(&format!("news: {e}"));
     }
-    Ok(ctx.ask("Have you read the news? Continue with the update?", true))
 }
 
-fn print_plan(plan: &emerge::Plan) {
-    if plan.packages.is_empty() {
-        ui::info("Nothing to update in @world.");
+/// Step 4. A failing step is reported and the next one still runs.
+fn housekeeping(
+    ctx: &Ctx,
+    out: &mut Outcome,
+    portage_failed: bool,
+    kernel_changed: bool,
+) -> Result<()> {
+    let warn = |what: &str, r: Result<()>| {
+        if let Err(e) = r {
+            ui::warn(&format!("{what}: {e}"));
+        }
+    };
+    // depclean is only safe when @world is consistent: right after a
+    // successful update, or when there was nothing to update.
+    if out.world_ok || !portage_failed {
+        warn("depclean", depclean_step(ctx));
     }
-    for p in &plan.packages {
-        let old = p
-            .old_version
-            .as_ref()
-            .map(|o| format!("{o} -> "))
-            .unwrap_or_default();
-        ui::info(&format!(
-            "{:?}: {} {old}{}",
-            p.kind, p.package, p.new_version
-        ));
+    let have_flatpak =
+        crate::terminal::find_in_path("flatpak", std::env::var("PATH").ok().as_deref());
+    if ctx.cfg.include_flatpak && have_flatpak {
+        ui::heading("Unused Flatpak runtimes");
+        // flatpak lists what it would remove and asks by itself, or says
+        // there is nothing unused.
+        warn(
+            "flatpak",
+            ctx.exec(&Cmd::new("flatpak").args(["uninstall", "--unused"]))
+                .map(|_| ()),
+        );
     }
-    for a in &plan.attention {
+    warn("cleanup", clean::cache_step(ctx));
+    warn("configuration files", config_step(ctx));
+    match kernel_step(ctx, kernel_changed, out) {
+        Ok(()) => {}
+        Err(e) => ui::warn(&format!("kernel: {e}")),
+    }
+    if out.rebooting {
+        return Ok(());
+    }
+    if out.world_ok {
+        warn("services", services_step(ctx, out));
+    }
+    if !out.reboot_reasons.is_empty() {
+        ui::heading("A reboot is recommended");
+        for r in &out.reboot_reasons {
+            ui::info(&format!("- {r}"));
+        }
+    }
+    Ok(())
+}
+
+fn print_pending(st: &State, live: bool) {
+    let portage = crate::report::portage_lines(st);
+    if !portage.is_empty() {
+        ui::heading(&format!("Portage ({})", portage.len()));
+        for l in portage {
+            println!("  {l}");
+        }
+    }
+    if live {
+        ui::info("Live (-9999) packages will be rebuilt too (@live-rebuild).");
+    }
+    for a in &st.attention {
         ui::warn(&format!("{}: {}", a.kind.label(), a.detail));
     }
+    let flatpak = crate::report::flatpak_lines(st);
+    if !flatpak.is_empty() {
+        ui::heading(&format!("Flatpak ({})", flatpak.len()));
+        for l in flatpak {
+            println!("  {l}");
+        }
+    }
+    println!();
 }
 
 fn record_world_update(path: &std::path::Path) {
@@ -340,51 +423,48 @@ fn record_world_update(path: &std::path::Path) {
     }
 }
 
+/// `@preserved-rebuild` when Portage kept old libraries. The registry is
+/// root-only on most systems; when it cannot be read, the rebuild runs
+/// anyway (it does nothing if nothing is preserved).
 fn preserved_step(ctx: &Ctx) -> Result<()> {
     let path = &ctx.paths.preserved_registry;
-    let rebuild = Cmd::new("emerge").arg("@preserved-rebuild").sudo();
     let pending = match std::fs::read_to_string(path) {
         Ok(text) => Some(system::registry_has_entries(&text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            ui::info(&format!("{} is readable by root only.", path.display()));
             let cat = Cmd::new("cat").arg(path.display().to_string());
-            match ctx.sudo_query(cat.clone())? {
-                Some(o) => match o.check(&cat.sudo_noninteractive()) {
-                    Ok(o) => Some(system::registry_has_entries(&o.stdout)),
-                    Err(e) => {
-                        ui::warn(&e.to_string());
-                        None
-                    }
-                },
+            match ctx.root_query(cat)? {
+                Some(o) if o.success() => Some(system::registry_has_entries(&o.stdout)),
+                Some(_) => None,
                 None => None,
             }
         }
         Err(e) => return Err(Error::io(path, e)),
     };
-    match pending {
-        Some(false) => ui::info("Portage reports no preserved libraries."),
-        Some(true) => {
-            ui::info("Portage kept old libraries that some packages still link to.");
-            if ctx.ask("Rebuild those packages (@preserved-rebuild)?", true) {
-                ctx.exec(&rebuild)?;
-            }
-        }
-        None if ctx.dry_run => {
-            println!(
-                "    [dry-run] if libraries are listed, would run: {}",
-                rebuild.display()
-            );
-        }
-        None => {
-            if ctx.ask(
-                "Could not read the preserved-libs registry. Run @preserved-rebuild anyway?",
-                false,
-            ) {
-                ctx.exec(&rebuild)?;
-            }
-        }
+    if pending == Some(false) {
+        return Ok(());
     }
+    ui::heading("Rebuilding packages that use preserved libraries");
+    if pending.is_none() {
+        ui::info("Could not read the preserved-libs registry; running the rebuild to be safe.");
+    }
+    ctx.exec(&ctx.root(Cmd::new("emerge").arg("@preserved-rebuild")))?;
+    Ok(())
+}
+
+/// `@module-rebuild` when the kernel or a package building kernel modules
+/// changed.
+fn modules_step(ctx: &Ctx, changed: &[String], before: &system::Snapshot) -> Result<()> {
+    let kernel = changed.iter().any(|c| system::is_kernel_package(c));
+    let modules: Vec<&String> = changed
+        .iter()
+        .filter(|c| system::builds_modules(&ctx.paths.vdb, c, before))
+        .collect();
+    if !kernel && modules.is_empty() {
+        return Ok(());
+    }
+    ui::heading("Rebuilding out-of-tree kernel modules");
+    ctx.exec(&ctx.root(Cmd::new("emerge").arg("@module-rebuild")))?;
     Ok(())
 }
 
@@ -393,13 +473,10 @@ fn depclean_step(ctx: &Ctx) -> Result<()> {
         .args(["--pretend", "--depclean"])
         .env("LC_ALL", "C")
         .env("NOCOLOR", "true");
-    if !ctx.dry_run {
-        ui::info("Calculating which packages are no longer needed...");
-    }
     let o = ctx.probe(&pretend)?.check(&pretend)?;
     let count = emerge::depclean_count(&o.stdout);
     if count == Some(0) {
-        ui::info("Nothing to remove.");
+        ui::done("No unneeded package found.");
         return Ok(());
     }
     // "All selected packages: =a/b-1 =c/d-2"
@@ -409,20 +486,22 @@ fn depclean_step(ctx: &Ctx) -> Result<()> {
         .find_map(|l| l.trim().strip_prefix("All selected packages:"))
         .map(|s| s.split_whitespace().collect())
         .unwrap_or_default();
-    ui::info(&format!(
-        "{} package(s) would be removed:",
+    ui::heading(&format!(
+        "Packages no longer needed ({})",
         count.unwrap_or(selected.len())
     ));
     for s in &selected {
-        ui::info(&format!("  {}", s.trim_start_matches('=')));
+        ui::info(s.trim_start_matches('='));
     }
     let mut cmd = Cmd::new("emerge");
     if ctx.cfg.depclean_always_ask {
         cmd = cmd.arg("--ask");
     }
-    let cmd = cmd.arg("--depclean").sudo();
-    if ctx.ask("Remove them?", false) {
+    let cmd = ctx.root(cmd.arg("--depclean"));
+    if ctx.ask("Would you like to remove them now?", false) {
         ctx.exec(&cmd)?;
+    } else {
+        ui::info("Nothing was removed.");
     }
     Ok(())
 }
@@ -437,7 +516,7 @@ fn config_step(ctx: &Ctx) -> Result<()> {
         let find = Cmd::new("find")
             .args(protect.iter().map(|p| p.display().to_string()))
             .args(["-name", "._cfg????_*"]);
-        if let Some(o) = ctx.sudo_query(find)? {
+        if let Some(o) = ctx.root_query(find)? {
             // find exits 1 when some paths are missing; use what it printed.
             let mut all: BTreeSet<String> = found.into_iter().collect();
             all.extend(
@@ -451,37 +530,41 @@ fn config_step(ctx: &Ctx) -> Result<()> {
             found = all.into_iter().collect();
         }
     }
-    let dispatch = Cmd::new("dispatch-conf").sudo();
     if found.is_empty() {
-        ui::info("No configuration files waiting to be merged.");
-        if ctx.dry_run && unreadable > 0 {
-            println!(
-                "    [dry-run] if any are found, would run: {}",
-                dispatch.display()
-            );
-        }
+        ui::done("No configuration file waiting to be merged.");
         return Ok(());
     }
-    ui::info(&format!("{} file(s) to review:", found.len()));
+    ui::heading(&format!("Configuration files to merge ({})", found.len()));
     for f in &found {
-        ui::info(&format!("  {f}"));
+        ui::info(f);
     }
-    if ctx.ask("Review them with dispatch-conf now?", true) {
-        ctx.exec(&dispatch)?;
+    if ctx.ask(
+        "Would you like to process them with dispatch-conf now?",
+        true,
+    ) {
+        ctx.exec(&ctx.root(Cmd::new("dispatch-conf")))?;
+    } else {
+        ui::warn("The files were not processed. Run `sudo dispatch-conf` soon.");
     }
     Ok(())
 }
 
+fn in_container(ctx: &Ctx) -> bool {
+    let cmd = Cmd::new("systemd-detect-virt").args(["--container", "--quiet"]);
+    ctx.r.output(&cmd).is_ok_and(|o| o.success())
+}
+
 fn kernel_step(ctx: &Ctx, kernel_changed: bool, out: &mut Outcome) -> Result<()> {
-    let newer = system::reboot_for_kernel(&ctx.paths);
-    if !kernel_changed && newer.is_none() {
-        ui::info("Running the newest installed kernel.");
+    if in_container(ctx) {
         return Ok(());
     }
-    if ctx.dry_run && kernel_changed && newer.is_none() {
-        ui::info(
-            "A kernel package would be updated. After the real update, this step checks that the boot loader has an entry for it.",
-        );
+    let newer = system::reboot_for_kernel(&ctx.paths);
+    if !kernel_changed && newer.is_none() {
+        ui::done("No pending kernel update.");
+        return Ok(());
+    }
+    if ctx.dry_run && newer.is_none() {
+        ui::info("A kernel package would be updated; a reboot would then be offered.");
         out.reboot_reasons
             .push("a new kernel would be installed".into());
         return Ok(());
@@ -490,25 +573,59 @@ fn kernel_step(ctx: &Ctx, kernel_changed: bool, out: &mut Outcome) -> Result<()>
     else {
         return Ok(());
     };
+    grub_step(ctx, &release)?;
     let running = system::running_kernel(&ctx.paths.osrelease).unwrap_or_default();
-    if release != running {
+    if release == running {
+        return Ok(());
+    }
+    ui::heading("Reboot required");
+    ui::info(&format!(
+        "Kernel {release} is installed but {running} is running."
+    ));
+    if ctx.ask("Would you like to reboot now?", false) {
+        if !ctx.dry_run {
+            countdown();
+        }
+        let reboot = Cmd::new("systemctl").arg("reboot");
+        match ctx.exec(&reboot)? {
+            Some(0) if !ctx.dry_run => out.rebooting = true,
+            Some(0) => {}
+            code => ui::error(&format!(
+                "`{}` failed (exit code {code:?}); the reboot has been aborted.",
+                reboot.display()
+            )),
+        }
+    } else {
+        ui::warn("No reboot was done. Reboot soon to start the new kernel.");
         out.reboot_reasons.push(format!(
             "kernel {release} is installed, {running} is running"
         ));
     }
+    Ok(())
+}
 
+fn countdown() {
+    use std::io::Write;
+    for s in (1..=5).rev() {
+        print!("\r    Rebooting in {s}... (Ctrl-C to cancel)");
+        let _ = std::io::stdout().flush();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    println!();
+}
+
+/// Make sure GRUB has an entry for the new kernel. installkernel normally
+/// takes care of it; when it did not, grub.cfg is regenerated (no question,
+/// as on Arch where the kernel hooks do this).
+fn grub_step(ctx: &Ctx, release: &str) -> Result<()> {
     let grub = &ctx.paths.grub_cfg;
     let grub_s = grub.display().to_string();
     let referenced = match std::fs::read_to_string(grub) {
-        Ok(text) => Some(text.contains(&release)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            ui::info(&format!(
-                "{grub_s} not found: if you use another boot loader, make sure it has an entry for {release}."
-            ));
-            return Ok(());
-        }
+        Ok(text) => Some(text.contains(release)),
+        // Another boot loader: nothing to check.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            match ctx.sudo_query(Cmd::new("grep").args(["-qF", &release, &grub_s]))? {
+            match ctx.root_query(Cmd::new("grep").args(["-qF", release, &grub_s]))? {
                 // grep: 0 found, 1 not found, 2 error.
                 Some(o) if o.code == Some(0) => Some(true),
                 Some(o) if o.code == Some(1) => Some(false),
@@ -524,25 +641,18 @@ fn kernel_step(ctx: &Ctx, kernel_changed: bool, out: &mut Outcome) -> Result<()>
         }
         Err(e) => return Err(Error::io(grub, e)),
     };
-    let mkconfig = Cmd::new("grub-mkconfig").args(["-o", &grub_s]).sudo();
-    match referenced {
-        Some(true) => ui::info(&format!("{grub_s} has an entry for {release}.")),
-        Some(false) => {
-            ui::warn(&format!("{grub_s} does not mention {release}."));
-            if ctx.ask("Regenerate it with grub-mkconfig?", true) {
-                ctx.exec(&mkconfig)?;
-            }
-        }
-        None if ctx.dry_run => println!(
-            "    [dry-run] if {release} is missing from it, would run: {}",
-            mkconfig.display()
-        ),
-        None => {}
+    if referenced == Some(false) {
+        ui::heading("Updating the boot loader");
+        ui::info(&format!("{grub_s} has no entry for kernel {release}."));
+        ctx.exec(&ctx.root(Cmd::new("grub-mkconfig").args(["-o", &grub_s])))?;
     }
     Ok(())
 }
 
-fn services_step(ctx: &Ctx, out: &mut Outcome) -> Result<()> {
+/// Services still running code from replaced libraries: pick which to
+/// restart by number. Applications and session processes are listed, since
+/// restarting them is up to the user.
+pub fn services_step(ctx: &Ctx, out: &mut Outcome) -> Result<()> {
     let mut scan = services::scan(&ctx.paths.proc_root);
     let mut partial = scan.unreadable > 0;
     if scan.unreadable > 0 {
@@ -551,7 +661,7 @@ fn services_step(ctx: &Ctx, out: &mut Outcome) -> Result<()> {
             scan.unreadable
         ));
         let cmd = Cmd::new(ctx.exe.clone()).arg("scan-deleted");
-        match ctx.sudo_query(cmd) {
+        match ctx.root_query(cmd) {
             Ok(Some(o)) if o.success() => match serde_json::from_str(&o.stdout) {
                 Ok(s) => {
                     scan = s;
@@ -568,31 +678,61 @@ fn services_step(ctx: &Ctx, out: &mut Outcome) -> Result<()> {
         }
     }
     let advice = services::advise(&scan);
-    if advice == services::Advice::default() {
-        ui::info(if partial {
-            "None of your own programs uses replaced files (system processes not checked)."
+    out.reboot_reasons
+        .extend(advice.reboot_reasons.iter().cloned());
+    let mut restart: Vec<(String, Cmd)> = Vec::new();
+    for u in &advice.system_services {
+        restart.push((
+            u.clone(),
+            ctx.root(Cmd::new("systemctl").args(["restart", u])),
+        ));
+    }
+    for u in &advice.user_services {
+        restart.push((
+            format!("{u} (your session)"),
+            Cmd::new("systemctl").args(["--user", "restart", u]),
+        ));
+    }
+    if restart.is_empty() {
+        ui::done(if partial {
+            "None of your own services uses replaced libraries (system processes not checked)."
         } else {
-            "No running program uses replaced files."
+            "No service requires a restart."
         });
-        return Ok(());
-    }
-    if !advice.system_services.is_empty() {
-        ui::info("System services to restart:");
-        ui::info(&format!(
-            "  sudo systemctl restart {}",
-            advice.system_services.join(" ")
-        ));
-    }
-    if !advice.user_services.is_empty() {
-        ui::info("Your services to restart:");
-        ui::info(&format!(
-            "  systemctl --user restart {}",
-            advice.user_services.join(" ")
-        ));
+    } else {
+        ui::heading("Services using replaced libraries");
+        for (n, (label, _)) in restart.iter().enumerate() {
+            println!("    {} - {label}", n + 1);
+        }
+        println!();
+        let picked = loop {
+            let answer = ctx.line(
+                "Select the service(s) to restart (e.g. 1 3 5), 0 to restart them all, or press Enter to continue without restarting:",
+            );
+            match ui::parse_selection(&answer, restart.len()) {
+                Some(p) => break p,
+                None => ui::warn("Invalid input"),
+            }
+        };
+        if picked.is_empty() {
+            ui::warn(
+                "No service was restarted. Restart them soon so they use the updated libraries.",
+            );
+        }
+        for n in picked {
+            let (label, cmd) = &restart[n - 1];
+            if ctx.exec(cmd)? == Some(0) {
+                ui::info(&format!("{label} restarted."));
+            } else {
+                ui::error(&format!(
+                    "{label} could not be restarted; check its status."
+                ));
+            }
+        }
     }
     if !advice.apps.is_empty() {
         ui::info(&format!(
-            "Applications to restart: {}",
+            "Applications to restart when convenient: {}",
             advice.apps.join(", ")
         ));
     }
@@ -602,7 +742,6 @@ fn services_step(ctx: &Ctx, out: &mut Outcome) -> Result<()> {
             advice.other_commands.join(", ")
         ));
     }
-    out.reboot_reasons.extend(advice.reboot_reasons);
     Ok(())
 }
 
@@ -610,14 +749,17 @@ fn services_step(ctx: &Ctx, out: &mut Outcome) -> Result<()> {
 mod tests {
     use super::*;
     use crate::runner::fake::FakeRunner;
-    use std::path::Path;
 
     const WORLD_PRETEND: &str = "emerge -puDN --with-bdeps=y --color=n @world";
+    const WORLD: &str = "sudo emerge -avuDN --with-bdeps=y @world";
     const DEPCLEAN: &str = "emerge --pretend --depclean";
     const PORTAGEQ: &str = "portageq envvar CONFIG_PROTECT CONFIG_PROTECT_MASK";
+    const PROCEED: &str = "Proceed with update?";
+    const DEPCLEAN_Q: &str = "Would you like to remove them now?";
+    const CACHE_Q: &str = "Would you like to remove them from the cache now?";
 
     struct Env {
-        _dir: tempfile::TempDir,
+        dir: tempfile::TempDir,
         paths: SysPaths,
     }
 
@@ -638,21 +780,45 @@ mod tests {
             osrelease: p("osrelease"),
             sync_timestamp: p("timestamp.chk"),
         };
-        Ok(Env { _dir: dir, paths })
+        Ok(Env { dir, paths })
     }
 
-    fn base_runner(news: &str) -> FakeRunner {
+    fn runner(e: &Env, world: &str, news: &str) -> FakeRunner {
+        let d = format!("{}\n", e.dir.path().display());
         FakeRunner::new()
             .respond_text("eselect news count new", news, 0)
-            .respond_text("eselect news read new", "Title: hello\n", 0)
             .respond(
-                WORLD_PRETEND,
-                Some("synthetic-emerge-upgrades.txt"),
+                "eselect news list",
+                Some("synthetic-eselect-news-list-unread.txt"),
                 None,
                 0,
             )
+            .respond_text("eselect news read 30", "Title: Python 3.14\n", 0)
+            .respond(WORLD_PRETEND, Some(world), None, 0)
             .respond(DEPCLEAN, Some("real-emerge-depclean-pretend.txt"), None, 0)
             .respond_text(PORTAGEQ, "/nonexistent-etc\n\n", 0)
+            .respond_text("portageq distdir", &d, 0)
+            .respond_text("portageq pkgdir", &d, 0)
+            .respond(
+                "eclean-dist --deep --pretend",
+                Some("real-eclean-dist-deep-pretend.txt"),
+                None,
+                0,
+            )
+            .respond(
+                "eclean-pkg --deep --pretend",
+                Some("real-eclean-pkg-deep-pretend-clean.txt"),
+                None,
+                0,
+            )
+    }
+
+    fn cfg() -> Config {
+        Config {
+            include_flatpak: false,
+            run_glsa: false,
+            ..Config::default()
+        }
     }
 
     fn ctx<'a>(
@@ -670,27 +836,66 @@ mod tests {
             dry_run,
             exe: "/usr/bin/portup".into(),
             state_path: paths.vdb.with_file_name("state.json"),
+            elevate: Elevate::Sudo,
+            live: false,
         }
     }
 
-    fn calls(r: &FakeRunner) -> Vec<String> {
-        r.calls.borrow().clone()
+    /// Commands that change something (everything run through sudo, plus
+    /// the reboot and news reads).
+    fn changing(r: &FakeRunner) -> Vec<String> {
+        r.calls
+            .borrow()
+            .iter()
+            .filter(|c| {
+                c.starts_with("sudo ")
+                    || c.starts_with("systemctl")
+                    || c.starts_with("eselect news read")
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn io(e: std::io::Error) -> Error {
+        Error::Other(e.to_string())
+    }
+
+    #[test]
+    fn full_update_asks_only_arch_update_questions() -> Result<()> {
+        let e = env().map_err(io)?;
+        let r = runner(&e, "synthetic-emerge-upgrades.txt", "0\n");
+        let cfg = cfg();
+        let prompt = ScriptedPrompt::new(&[true, true, true]);
+        let c = ctx(&r, &cfg, &prompt, &e.paths, false);
+        let out = run(&c)?;
+        assert_eq!(out.stop, None);
+        assert!(out.world_ok);
+        let st = State::load(&c.state_path)?;
+        assert!(st.and_then(|s| s.last_world_update).is_some());
+        assert_eq!(
+            changing(&r),
+            vec![
+                WORLD,
+                "sudo emerge --ask --depclean",
+                "sudo eclean-dist --deep"
+            ]
+        );
+        // One question before updating; the others only because there was
+        // something to remove. No news (none unread), no extra confirmations.
+        assert_eq!(*prompt.asked.borrow(), vec![PROCEED, DEPCLEAN_Q, CACHE_Q]);
+        assert!(out.reboot_reasons.is_empty());
+        Ok(())
     }
 
     #[test]
     fn dry_run_runs_nothing_privileged() -> Result<()> {
-        let e = env().map_err(|e| Error::io(Path::new("tmp"), e))?;
-        let r = base_runner("2\n");
-        let cfg = Config::default();
+        let e = env().map_err(io)?;
+        let r = runner(&e, "synthetic-emerge-upgrades.txt", "3\n");
+        let cfg = cfg();
         let prompt = ScriptedPrompt::new(&[]);
         let out = run(&ctx(&r, &cfg, &prompt, &e.paths, true))?;
-        assert!(!out.stopped_early);
-        // Only read-only queries reached the runner, never sudo, never
-        // `eselect news read` (which marks news as read).
-        assert_eq!(
-            calls(&r),
-            vec!["eselect news count new", WORLD_PRETEND, DEPCLEAN, PORTAGEQ,]
-        );
+        assert_eq!(out.stop, None);
+        assert_eq!(changing(&r), Vec::<String>::new());
         assert!(prompt.asked.borrow().is_empty(), "dry-run never prompts");
         // The pretend list contains a kernel upgrade.
         assert_eq!(out.reboot_reasons, vec!["a new kernel would be installed"]);
@@ -698,87 +903,139 @@ mod tests {
     }
 
     #[test]
-    fn full_update_order() -> Result<()> {
-        let e = env().map_err(|e| Error::io(Path::new("tmp"), e))?;
-        let r = base_runner("0\n");
-        let cfg = Config::default();
-        // world: yes; depclean remove: yes; flatpak: yes.
-        let prompt = ScriptedPrompt::new(&[true, true, true]);
-        let c = ctx(&r, &cfg, &prompt, &e.paths, false);
-        let out = run(&c)?;
-        assert!(out.world_ok);
-        let st = State::load(&c.state_path)?;
-        assert!(st.and_then(|s| s.last_world_update).is_some());
-        let interactive: Vec<String> = calls(&r)
-            .into_iter()
-            .filter(|c| c.starts_with("sudo") || c.starts_with("flatpak"))
-            .collect();
-        assert_eq!(
-            interactive,
-            vec![
-                "sudo emerge -avuDN --with-bdeps=y @world",
-                "sudo emerge --ask --depclean",
-                "flatpak update",
-                "flatpak uninstall --unused",
-            ]
-        );
-        assert!(out.reboot_reasons.is_empty());
-        Ok(())
-    }
-
-    #[test]
-    fn unread_news_and_user_stops() -> Result<()> {
-        let e = env().map_err(|e| Error::io(Path::new("tmp"), e))?;
-        let r = base_runner("1\n");
-        let cfg = Config::default();
+    fn declined_update_changes_nothing() -> Result<()> {
+        let e = env().map_err(io)?;
+        let r = runner(&e, "synthetic-emerge-upgrades.txt", "3\n");
+        let cfg = cfg();
         let prompt = ScriptedPrompt::new(&[false]);
         let out = run(&ctx(&r, &cfg, &prompt, &e.paths, false))?;
-        assert!(out.stopped_early);
-        let c = calls(&r);
-        assert_eq!(&c[..2], ["eselect news count new", "eselect news read new"]);
-        assert!(!c.iter().any(|c| c.contains("emerge")), "{c:?}");
+        assert_eq!(out.stop, Some(Stop::Declined));
+        assert_eq!(out.stop.map(Stop::exit_code), Some(4));
+        assert_eq!(changing(&r), Vec::<String>::new());
         Ok(())
     }
 
     #[test]
-    fn failed_world_skips_depclean_and_can_stop() -> Result<()> {
-        let e = env().map_err(|e| Error::io(Path::new("tmp"), e))?;
-        let r = base_runner("0\n").interactive_code("sudo emerge -avuDN --with-bdeps=y @world", 1);
-        let cfg = Config::default();
-        // world: yes; continue after failure: yes; flatpak: no.
-        let prompt = ScriptedPrompt::new(&[true, true, false]);
+    fn unread_news_is_offered_and_read_by_number() -> Result<()> {
+        let e = env().map_err(io)?;
+        let r = runner(&e, "synthetic-emerge-upgrades.txt", "3\n");
+        let cfg = cfg();
+        // Items 28-32 are listed; number 3 is item [30].
+        let prompt = ScriptedPrompt::new(&[true, false, false]).with_lines(&["9", "3"]);
+        run(&ctx(&r, &cfg, &prompt, &e.paths, false))?;
+        let changes = changing(&r);
+        assert_eq!(changes[..2], ["eselect news read 30", WORLD]);
+        // "9" is out of range, so the question came back.
+        let asked = prompt.asked.borrow();
+        assert_eq!(asked[1], asked[2]);
+        assert!(asked[1].starts_with("Select the news to read"));
+        Ok(())
+    }
+
+    #[test]
+    fn failed_world_stops_the_update() -> Result<()> {
+        let e = env().map_err(io)?;
+        let r = runner(&e, "synthetic-emerge-upgrades.txt", "0\n").interactive_code(WORLD, 1);
+        let cfg = cfg();
+        let prompt = ScriptedPrompt::new(&[true]);
         let out = run(&ctx(&r, &cfg, &prompt, &e.paths, false))?;
-        assert!(!out.world_ok);
-        assert!(!calls(&r).iter().any(|c| c.contains("depclean")));
+        assert_eq!(out.stop, Some(Stop::Failed));
+        assert!(!r.calls.borrow().iter().any(|c| c.contains("depclean")));
         Ok(())
     }
 
     #[test]
-    fn preserved_libs_and_grub() -> Result<()> {
-        let e = env().map_err(|e| Error::io(Path::new("tmp"), e))?;
-        std::fs::write(&e.paths.preserved_registry, r#"{"dev-libs/icu:0": []}"#)
-            .map_err(|er| Error::io(&e.paths.preserved_registry, er))?;
+    fn nothing_to_update_still_tidies_up() -> Result<()> {
+        let e = env().map_err(io)?;
+        let r = runner(&e, "real-emerge-world-uptodate.txt", "0\n");
+        let cfg = cfg();
+        let prompt = ScriptedPrompt::new(&[false, false]);
+        let out = run(&ctx(&r, &cfg, &prompt, &e.paths, false))?;
+        assert_eq!(out.stop, None);
+        assert!(!out.world_ok);
+        assert_eq!(*prompt.asked.borrow(), vec![DEPCLEAN_Q, CACHE_Q]);
+        assert_eq!(changing(&r), Vec::<String>::new());
+        Ok(())
+    }
+
+    #[test]
+    fn preserved_libs_grub_and_reboot_offer() -> Result<()> {
+        let e = env().map_err(io)?;
+        std::fs::write(&e.paths.preserved_registry, r#"{"dev-libs/icu:0": []}"#).map_err(io)?;
         // A newer kernel is installed but grub.cfg only knows the old one.
         std::fs::create_dir_all(e.paths.modules.join("6.18.70-gentoo-dist-bin/kernel"))
-            .map_err(|er| Error::io(&e.paths.modules, er))?;
-        std::fs::write(&e.paths.grub_cfg, "linux /kernel-6.18.67-gentoo-dist-bin\n")
-            .map_err(|er| Error::io(&e.paths.grub_cfg, er))?;
-        let r = base_runner("0\n");
-        let cfg = Config {
-            include_flatpak: false,
-            ..Config::default()
-        };
-        // world: no; preserved: yes; grub: yes.
-        let prompt = ScriptedPrompt::new(&[false, true, true]);
+            .map_err(io)?;
+        std::fs::write(&e.paths.grub_cfg, "linux /kernel-6.18.67-gentoo-dist-bin\n").map_err(io)?;
+        let r = runner(&e, "synthetic-emerge-upgrades.txt", "0\n");
+        let cfg = cfg();
+        // proceed: yes; depclean: no; cache: no; reboot: no.
+        let prompt = ScriptedPrompt::new(&[true, false, false, false]);
         let out = run(&ctx(&r, &cfg, &prompt, &e.paths, false))?;
-        let c = calls(&r);
-        assert!(c.contains(&"sudo emerge @preserved-rebuild".to_string()));
         let grub = format!("sudo grub-mkconfig -o {}", e.paths.grub_cfg.display());
-        assert!(c.contains(&grub), "{c:?}");
+        assert_eq!(
+            changing(&r),
+            vec![
+                WORLD.to_string(),
+                "sudo emerge @preserved-rebuild".into(),
+                grub
+            ]
+        );
+        assert_eq!(
+            prompt.asked.borrow().last().map(String::as_str),
+            Some("Would you like to reboot now?")
+        );
         assert_eq!(
             out.reboot_reasons,
             vec!["kernel 6.18.70-gentoo-dist-bin is installed, 6.18.67-gentoo-dist-bin is running"]
         );
         Ok(())
+    }
+
+    #[test]
+    fn services_are_restarted_by_number() -> Result<()> {
+        let e = env().map_err(io)?;
+        for (pid, unit) in [(10, "sshd.service"), (11, "cupsd.service")] {
+            let d = e.paths.proc_root.join(pid.to_string());
+            std::fs::create_dir_all(&d).map_err(io)?;
+            std::fs::write(
+                d.join("maps"),
+                "7f00-7f01 r-xp 0 00:1e 1 /usr/lib64/libssl.so.3 (deleted)\n",
+            )
+            .map_err(io)?;
+            std::fs::write(d.join("cgroup"), format!("0::/system.slice/{unit}\n")).map_err(io)?;
+        }
+        let r = FakeRunner::new();
+        let cfg = cfg();
+        let prompt = ScriptedPrompt::new(&[]).with_lines(&["2"]);
+        let mut out = Outcome::default();
+        services_step(&ctx(&r, &cfg, &prompt, &e.paths, false), &mut out)?;
+        // Listed alphabetically: 1 cupsd, 2 sshd.
+        assert_eq!(changing(&r), vec!["sudo systemctl restart sshd.service"]);
+        Ok(())
+    }
+
+    #[test]
+    fn second_update_warns_and_asks() -> Result<()> {
+        let d = tempfile::tempdir().map_err(io)?;
+        let path = d.path().join("update.lock");
+        let first = lock(&path, &ScriptedPrompt::new(&[]))?;
+        assert!(matches!(first, Lock::Held { .. }));
+        let p = ScriptedPrompt::new(&[false]);
+        assert!(matches!(lock(&path, &p)?, Lock::Declined));
+        assert_eq!(*p.asked.borrow(), vec!["Proceed anyway?"]);
+        assert!(matches!(
+            lock(&path, &ScriptedPrompt::new(&[true]))?,
+            Lock::Shared
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn live_adds_live_rebuild() {
+        let c = world_cmd(&Config::default(), true).elevate(Elevate::Doas);
+        assert_eq!(
+            c.display(),
+            "doas emerge -avuDN --with-bdeps=y @world @live-rebuild"
+        );
     }
 }
